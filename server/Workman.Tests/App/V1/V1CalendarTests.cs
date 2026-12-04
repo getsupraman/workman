@@ -58,7 +58,7 @@ public sealed class V1CalendarTests(PostgresFixture fixture)
             configure: b => b.Services.AddSingleton<TimeProvider>(new FixedClock(now)));
         var reader = await ReaderAsync(server);
 
-        var calendar = await GetAsync(reader, "/api/v1/calendar?from=2026-11-20&to=2026-11-20");
+        var calendar = await GetAsync(reader, "/api/v1/calendar?from=2026-11-20&to=2026-11-20", now);
         Assert.Equal(now, calendar.GetProperty("asOf").GetDateTimeOffset());
         Assert.Equal("Europe/Rome", calendar.GetProperty("zone").GetString());
         Assert.Equal(new DateTimeOffset(2026, 11, 19, 23, 0, 0, TimeSpan.Zero), calendar.GetProperty("from").GetDateTimeOffset());
@@ -96,18 +96,18 @@ public sealed class V1CalendarTests(PostgresFixture fixture)
         Assert.Equal(JsonValueKind.Null, started.GetProperty("due").ValueKind);
 
         // The next day holds 1.3 (its Rome day) and 1.9; a scope is an id.
-        Assert.Equal(["1.3", "1.9"], Refs(await GetAsync(reader, "/api/v1/calendar?from=2026-11-21&to=2026-11-21")));
-        var scoped = await GetAsync(reader, $"/api/v1/calendar?from=2026-11-20&to=2026-11-20&scope={world.RunId}");
+        Assert.Equal(["1.3", "1.9"], Refs(await GetAsync(reader, "/api/v1/calendar?from=2026-11-21&to=2026-11-21", now)));
+        var scoped = await GetAsync(reader, $"/api/v1/calendar?from=2026-11-20&to=2026-11-20&scope={world.RunId}", now);
         Assert.Equal(world.RunId, scoped.GetProperty("scope").GetProperty("id").GetGuid());
         Assert.Equal(["1.6", "1.2", "1.1", "1.4", "1.5"], Refs(scoped));
         // Instant bounds: 1.2's instant is before them, while the day items' day (the 20th in Rome) overlaps them.
         Assert.Equal(
             ["1.6", "1.1", "1.4", "1.5"],
-            Refs(await GetAsync(reader, "/api/v1/calendar?from=2026-11-20T01:00:00%2B01:00&to=2026-11-20T12:00:00Z")));
+            Refs(await GetAsync(reader, "/api/v1/calendar?from=2026-11-20T01:00:00%2B01:00&to=2026-11-20T12:00:00Z", now)));
         // A single instant: 1.2 due exactly then is in (to is inclusive); that instant is on the 20th in Rome, so the 20th's items are too.
         Assert.Equal(
             ["1.6", "1.2", "1.1", "1.4", "1.5"],
-            Refs(await GetAsync(reader, "/api/v1/calendar?from=2026-11-19T23:30:00Z&to=2026-11-19T23:30:00Z")));
+            Refs(await GetAsync(reader, "/api/v1/calendar?from=2026-11-19T23:30:00Z&to=2026-11-19T23:30:00Z", now)));
         Assert.Equal(
             HttpStatusCode.NotFound,
             (await reader.GetAsync($"/api/v1/calendar?from=2026-11-20&to=2026-11-20&scope={Guid.CreateVersion7()}", Ct)).StatusCode);
