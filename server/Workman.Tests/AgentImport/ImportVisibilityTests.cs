@@ -101,8 +101,8 @@ public sealed class ImportVisibilityTests(PostgresFixture fixture)
         var import = Assert.Single(tools, t => t.Name == "work_import");
 
         // A ratchet, by the budget test's measure (chars / 4): 538 for the tool, 7684 for the granted list (7589 before ops-feedback/3 added work_verify and verify basis, reason and by; 7570 before mcp-fit/6 added work_status lease and for_session; 7576 before mcp-fit/5 added work_note acknowledge; 7468 before mcp-fit/4 added work_verify confirmed_by and quote and verify_manual; 7260 before mcp-fit/3 added work_status verify and criteria; 7175 before mcp-fit/2 added history beforeSeq, search and threads paging; 7174 before work_create named the wait kind, deadlines/3; 6918 before deadlines/4, 6849 before deadlines/2).
-        var cost = (JsonSerializer.Serialize(import.ProtocolTool).Length + 3) / 4;
-        var total = (JsonSerializer.Serialize(tools.Where(t => t.Name.StartsWith("work_", StringComparison.Ordinal)).Select(t => t.ProtocolTool)).Length + 3) / 4;
+        var cost = (JsonSerializer.Serialize(import.ProtocolTool).Replace("\\r\\n", "\\n", StringComparison.Ordinal).Length + 3) / 4;
+        var total = (JsonSerializer.Serialize(tools.Where(t => t.Name.StartsWith("work_", StringComparison.Ordinal)).Select(t => t.ProtocolTool)).Replace("\\r\\n", "\\n", StringComparison.Ordinal).Length + 3) / 4;
         Assert.True(cost <= 540 && total <= 7684, $"work_import costs {cost} tokens in tools/list; the granted session's work_* list {total}");
 
         var text = await ReadServer.CallAsync(client, "work_import", new Dictionary<string, object?>

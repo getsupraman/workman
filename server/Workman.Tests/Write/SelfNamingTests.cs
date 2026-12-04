@@ -244,7 +244,7 @@ public sealed class SelfNamingTests(PostgresFixture fixture)
     }
 
     private static int Tokens(IEnumerable<McpClientTool> tools)
-        => (JsonSerializer.Serialize(tools.Where(t => t.Name.StartsWith("work_", StringComparison.Ordinal)).Select(t => t.ProtocolTool)).Length + 3) / 4;
+        => (JsonSerializer.Serialize(tools.Where(t => t.Name.StartsWith("work_", StringComparison.Ordinal)).Select(t => t.ProtocolTool)).Replace("\\r\\n", "\\n", StringComparison.Ordinal).Length + 3) / 4;
 
     private Task<AppServer> StartAsync(WriteWorld world)
         => AppServer.StartAsync(fixture.ConnectionString, world.Slug, Ct);
