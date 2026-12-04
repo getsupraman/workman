@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Workman.Core.Queries;
+using Workman.Core.Writing;
 
 namespace Workman.Api.App.V1;
 
@@ -141,9 +142,11 @@ internal sealed class V1Book(ApiQueries api, BoardQueries board)
             claim.AcquiredAt,
             claim.HeartbeatAt,
             claim.ExpiresAt,
-            claim.ExpiresAt < asOf,
-            session?.Name,
-            claim.ClaimedBy);
+            claim.ExpiresAt < asOf || claim.ReleasedAt is not null,
+            session?.Name is { } name ? name.Split(SessionStore.TombstoneMarker)[0] : null,
+            claim.ClaimedBy,
+            claim.Unattended,
+            claim.Unattended ? claim.LapsedAt : null);
     }
 
     public async Task<IReadOnlyList<JournalEventView>> EventsAsync(

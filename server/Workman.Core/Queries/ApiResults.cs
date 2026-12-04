@@ -57,7 +57,9 @@ public sealed record ClaimDetail(
     DateTimeOffset HeartbeatAt,
     DateTimeOffset ExpiresAt,
     DateTimeOffset? ReleasedAt,
-    string? ClaimedBy);
+    string? ClaimedBy,
+    bool Unattended,
+    DateTimeOffset LapsedAt);
 
 public sealed record SessionRow(
     Guid Id,

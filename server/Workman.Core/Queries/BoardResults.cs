@@ -106,7 +106,9 @@ public sealed record ItemFacts(
     string? HeldBy,
     string? VerifyCmd,
     bool VerifyManual,
-    int Confirmations);
+    int Confirmations,
+    string? LastHolder,
+    DateTimeOffset? LapsedAt);
 
 public sealed record BlockerRow(
     string FindingRef,
@@ -129,7 +131,26 @@ public sealed record ClaimRow(
     string AgentName,
     DateTimeOffset ExpiresAt,
     string? Tree,
-    Guid ItemId);
+    Guid ItemId,
+    bool Unattended,
+    Guid? RunId,
+    string? RunRef,
+    string? RunQualifiedRef);
+
+/// <summary>
+/// doc 16 §2 — an <c>in_progress</c> item no live claim holds: who held it last and when that lease lapsed. Offered
+/// by <c>work_next</c> and the brief as resume or take over, never as fresh work.
+/// </summary>
+public sealed record UnattendedRow(
+    Guid Id,
+    string Ref,
+    string QualifiedRef,
+    string Kind,
+    string Title,
+    string? VerifyCmd,
+    string Holder,
+    DateTimeOffset LapsedAt,
+    string? Tree);
 
 /// <summary>
 /// A lease the watch floor shows (doc 13): the claim itself, plus the title and qualified ref a

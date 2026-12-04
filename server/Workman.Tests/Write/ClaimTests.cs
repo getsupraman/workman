@@ -95,7 +95,7 @@ public sealed class ClaimTests(PostgresFixture fixture)
     }
 
     [Fact]
-    public async Task An_expired_lease_is_swept_released_recorded_and_the_item_returns_to_ready()
+    public async Task An_expired_lease_is_swept_released_recorded_and_the_item_stays_in_progress()
     {
         var world = await WriteSeed.CreateAsync(fixture);
 
@@ -105,7 +105,7 @@ public sealed class ClaimTests(PostgresFixture fixture)
         var swept = await WriteSeed.Keeper(fixture).SweepAsync(world.WorkspaceId, Ct);
 
         Assert.Equal(1, swept);
-        Assert.Equal(ItemStatus.Ready, await world.StatusAsync("1.1"));
+        Assert.Equal(ItemStatus.InProgress, await world.StatusAsync("1.1"));
         Assert.Contains("claim_expired", await WriteSeed.EventKindsAsync(world, world.TaskId));
 
         await using var db = fixture.NewContext();
@@ -130,11 +130,11 @@ public sealed class ClaimTests(PostgresFixture fixture)
 
     /// <summary>
     /// lease-ready. An unnamed controller's 30-minute lease lapses while a nested agent works for
-    /// hours; the sweep returns the item to ready, and done was then refused as "not reachable from
-    /// ready". A started item closes from ready under the same five conditions.
+    /// hours. The sweep used to return the item to ready; since doc 16 §2 it stays in_progress and closes
+    /// from there under the same five conditions (LeaseTests covers an item returned to ready before that).
     /// </summary>
     [Fact]
-    public async Task A_started_item_whose_lease_lapsed_closes_from_ready_and_releases_only_its_own_claim()
+    public async Task A_started_item_whose_lease_lapsed_closes_and_releases_only_its_own_claim()
     {
         var world = await WriteSeed.CreateAsync(fixture);
         await WriteSeed.SecondRunAsync(world);
@@ -145,13 +145,13 @@ public sealed class ClaimTests(PostgresFixture fixture)
         Assert.False((await Start(world, "9.1", WriteSeed.Other)).Refused);
         await WriteSeed.ExpireClaimAsync(world, world.TaskId);
         await WriteSeed.Keeper(fixture).SweepAsync(world.WorkspaceId, Ct);
-        Assert.Equal(ItemStatus.Ready, await world.StatusAsync("1.1"));
+        Assert.Equal(ItemStatus.InProgress, await world.StatusAsync("1.1"));
 
         var closed = await world.Writer.StatusAsync(
             world.WorkspaceId, "1.1", "done", WriteSeed.Orchestrator, new StatusArgs(), Ct);
 
         Assert.False(closed.Refused, closed.Text);
-        Assert.StartsWith("OK  1.1  ready → done", closed.Text, StringComparison.Ordinal);
+        Assert.StartsWith("OK  1.1  in_progress → done", closed.Text, StringComparison.Ordinal);
         Assert.Equal(ItemStatus.Done, await world.StatusAsync("1.1"));
         Assert.Equal("status", (await WriteSeed.EventKindsAsync(world, world.TaskId))[^1]);
 

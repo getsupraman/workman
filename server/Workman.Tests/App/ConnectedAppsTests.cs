@@ -83,7 +83,7 @@ public sealed class ConnectedAppsTests(PostgresFixture fixture)
             Assert.Equal(ActorRole.Human, journal.Role);
         }
 
-        Assert.Equal(ItemStatus.Ready, await world.StatusAsync(world.A.TaskId));
+        Assert.Equal(ItemStatus.InProgress, await world.StatusAsync(world.A.TaskId));
         Assert.Empty((await ListAsync(u1)).Apps);
 
         // Already revoked is not found, like any id that is not one of the caller's.

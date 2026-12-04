@@ -75,8 +75,8 @@ Rules:
   minted; an admin of the tenant (membership role `admin`) or a system administrator, any session in
   it; otherwise `404`, with the same body as an unknown id, so the answer never says another user's
   session exists. This check runs before the minter rule.
-- **Revoke** also returns the released claims' `in_progress` items to `ready` and journals
-  `claim_revoked`, as the expiry sweep does for an expired claim.
+- **Revoke** also releases the session's claims and journals `claim_revoked`, as the expiry sweep does
+  for an expired claim; their items keep their status — `in_progress`, unattended (doc 16 §2).
 - Revoked, expired and unknown tokens are refused on `/mcp` itself (HTTP 401), before any tool runs.
 - **Expiry:** `ttlHours` (default 72, 1..720) is an **idle window**, stored per row. Each successful
   authentication slides `token_expires_at` to now + that window, written at most once a minute per

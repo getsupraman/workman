@@ -21,18 +21,23 @@ public sealed partial class BoardReader
         var filtered = kind is { Length: > 0 }
             ? frontier.Where(f => f.Kind.Equals(kind, StringComparison.OrdinalIgnoreCase)).ToList()
             : [.. frontier];
+        var unattended = (await board.UnattendedAsync(scope.Item.Id, cancellationToken))
+            .Where(u => kind is not { Length: > 0 } || u.Kind.Equals(kind, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var resume = await ResumeLinesAsync(scope, unattended, limit, cancellationToken);
 
         if (filtered.Count == 0)
         {
-            return $"NEXT  nothing is ready under {scope.Item.Ref}.\n"
-                 + $"      work_threads(scope:\"{scope.Item.Ref}\", include:\"deps\") shows what is waiting, "
-                 + $"work_tree(scope:\"{scope.Item.Ref}\") the shape.";
+            return string.Join("\n", resume.Append(
+                $"NEXT  nothing is ready under {scope.Item.Ref}.\n"
+                + $"      work_threads(scope:\"{scope.Item.Ref}\", include:\"deps\") shows what is waiting, "
+                + $"work_tree(scope:\"{scope.Item.Ref}\") the shape."));
         }
 
         var shown = filtered.Take(limit).ToList();
         var facts = await FactsAsync(shown.Select(f => f.Id), cancellationToken);
 
-        var lines = new List<string>
+        var lines = new List<string>(resume)
         {
             $"NEXT  {shown.Count} of {filtered.Count} ready under {scope.Item.Ref}",
             string.Empty,
@@ -65,6 +70,51 @@ public sealed partial class BoardReader
                 + $"then work_status(ref:\"{shown[0].Ref}\", to:\"in_progress\").");
 
         return string.Join("\n", lines);
+    }
+
+    /// <summary>
+    /// doc 16 §2 — the unattended items above the frontier, in a block of their own: each was started and its lease
+    /// lapsed, so it is resumed or taken over, never handed out as fresh work. Empty when there are none.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> ResumeLinesAsync(
+        ScopeResult.Found scope,
+        IReadOnlyList<UnattendedRow> unattended,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        if (unattended.Count == 0)
+        {
+            return [];
+        }
+
+        var shown = unattended.Take(limit).ToList();
+        var facts = await FactsAsync(shown.Select(u => u.Id), cancellationToken);
+        var lines = new List<string>
+        {
+            $"RESUME OR TAKE OVER  {shown.Count} of {unattended.Count} in progress under {scope.Item.Ref}, no live lease",
+            string.Empty,
+        };
+
+        foreach (var row in shown)
+        {
+            facts.TryGetValue(row.Id, out var fact);
+            var callable = Callable(row.Ref, fact);
+            var tree = row.Tree is { } t ? $", tree:\"{t}\"" : string.Empty;
+            lines.Add(BoardRenderer.Row(new BoardItem(
+                row.Ref,
+                row.Kind,
+                ItemStatus.InProgress,
+                row.Title,
+                DoingFor: Ago(fact?.StartedAt),
+                Evidence: EvidenceOf(fact))));
+            lines.AddRange(BriefRenderer.Wrap(
+                "      lapsed  ", $"{Glyph.Ago(Since(row.LapsedAt))}, last held by {Glyph.Flat(row.Holder)}", 14));
+            lines.AddRange(BriefRenderer.Wrap(
+                "      resume  ", $"work_status(ref:\"{callable}\", to:\"in_progress\"{tree}) — resume or take over", 14));
+        }
+
+        lines.Add(string.Empty);
+        return lines;
     }
 
     /// <summary>doc 06 §3 — the shape, indented, with a rollup on every container.</summary>
@@ -1106,6 +1156,10 @@ public sealed partial class BoardReader
         if (status == ItemStatus.InProgress && facts?.HeldBy is { Length: > 0 } holder)
         {
             flags.Add($"held by {holder}");
+        }
+        else if (status == ItemStatus.InProgress && facts is { LastHolder: { Length: > 0 } last, LapsedAt: { } lapsed })
+        {
+            flags.Add(Flag.Unattended(last, Since(lapsed)));
         }
 
         var blockers = blockedBy[itemId].ToList();

@@ -172,7 +172,12 @@ export default function Overview() {
 
 function ClaimRow(props: { claim: Claim; asOf: string }) {
   const c = () => props.claim
-  const lease = () => (c().expired ? `lease expired ${ago(c().expiresAt, props.asOf)}` : `lease ends ${ago(c().expiresAt, props.asOf)}`)
+  const lease = () =>
+    c().unattended && c().unattendedSince
+      ? `unattended ${ago(c().unattendedSince!, props.asOf)} · resume or take over`
+      : c().expired
+        ? `lease expired ${ago(c().expiresAt, props.asOf)}`
+        : `lease ends ${ago(c().expiresAt, props.asOf)}`
 
   return (
     <A class="row" href={itemHref(c().item, c().run)}>
@@ -180,7 +185,7 @@ function ClaimRow(props: { claim: Claim; asOf: string }) {
       <div>
         <div class="row-t">{c().item.title}</div>
         <div class="row-m">
-          <span class="who">{claimHolder(c())}</span> · {c().item.qualifiedRef} <CopyRef item={c().item} />·{' '}
+          <span class="who">{c().unattended ? `was ${claimHolder(c())}` : claimHolder(c())}</span> · {c().item.qualifiedRef} <CopyRef item={c().item} />·{' '}
           {c().tree ? `${c().tree} · ` : ''}
           {lease()}
         </div>

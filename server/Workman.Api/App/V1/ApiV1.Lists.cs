@@ -19,7 +19,7 @@ public static partial class ApiV1
         ["report"] = ["reported"],
         ["finding"] = ["finding"],
         ["note"] = ["note"],
-        ["claim"] = ["claim_acquired", "claim_expired"],
+        ["claim"] = ["claim_acquired", "claim_resumed", "claim_taken_over", "claim_expired"],
         ["link"] = ["linked", "unlinked"],
         ["created"] = ["created"],
         ["carried"] = ["carried"],

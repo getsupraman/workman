@@ -124,7 +124,7 @@ that still holds live claims of its own is refused (409, naming the refs): it ma
 `DELETE /api/agent-sessions/{id}` is the existing way to release its claims first. A claim another
 session took *for* it (see "Claims for delegated work" below) does not refuse the release: it is
 released with it (`release_reason = 'session_released'`, a `claim_session_released` event), and its
-item returns to `ready` as the expiry sweep returns one. A row already
+item keeps its status as an expired lease's does: `in_progress`, unattended (doc 16 §2). A row already
 released is 409. The header path is unchanged: a header never takes over a name, and the release is
 the operator's alone.
 
@@ -156,9 +156,6 @@ but the oldest live claim per tree, then restores the old index.
   expired-claim attention line. A sessionless writer prints as its role, as before.
 
 ## Claims for delegated work (mcp-fit/6)
-Planned: an expired or released lease no longer returns its item to `ready`; the item stays
-`in_progress`, unattended — [16-observations.md](16-observations.md) §2.
-
 A controller claims an item, and a nested session it launched does the work, for minutes or for hours.
 Renewal on the claiming session's calls alone let the lease lapse while the worker was busy, so the
 attention filled with "claim expired" and teams set `in_progress` only at the close. Now the
@@ -182,7 +179,8 @@ controller claims *for* the worker:
 - **Renewal.** Any call from the holding session or from the claiming session renews the claim, to its
   own lease, not the default. A call from any other session does not.
 - **Release.** Releasing the named session's name (above) or revoking it (`DELETE`, `agent_stop`)
-  releases the claim and returns its item to `ready`. The claiming controller, as any orchestrator, can
+  releases the claim; its item stays `in_progress`, unattended, until an actor moves it or a session
+  resumes or takes it over ([16-observations.md](16-observations.md) §2). The claiming controller, as any orchestrator, can
   move the item out of `in_progress` at any time, which releases the claim as every move does. Its plain
   `work_status(ref, "in_progress")` takes the item back, in place or after such a move, and makes it
   the holder again with the default lease.

@@ -352,7 +352,7 @@ public sealed class AgentSessionTests(PostgresFixture fixture)
         Assert.NotNull(claim.ReleasedAt);
         Assert.Equal("revoked", claim.ReleaseReason);
         Assert.Equal(id, claim.SessionId);
-        Assert.Equal(ItemStatus.Ready, await world.StatusAsync("1.1"));
+        Assert.Equal(ItemStatus.InProgress, await world.StatusAsync("1.1"));
         Assert.Equal(id, (await db.Events.SingleAsync(e => e.ItemId == world.TaskId && e.Kind == "claim_revoked", Ct)).SessionId);
 
         // Revoked is not live: the name can be minted again without replace, on the same row.

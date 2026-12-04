@@ -75,6 +75,10 @@ export type Claim = {
   expired: boolean
   /** The holding session's name; null when the claim was taken without one. */
   heldBySession?: string | null
+  /** doc 16 §2: the item is still in progress and no live lease holds it. This claim is its last holder's. */
+  unattended?: boolean
+  /** When that last lease lapsed; null unless unattended. */
+  unattendedSince?: string | null
 }
 
 export type JournalEvent = {

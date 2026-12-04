@@ -24,6 +24,9 @@ public static class Flag
 
     public static string ClaimExpired(TimeSpan since) => $"claim exp {Glyph.Age(since)}";
 
+    /// <summary>doc 16 §2 — in progress, and no live claim holds it: who held it last and how long ago it lapsed.</summary>
+    public static string Unattended(string lastHolder, TimeSpan since) => $"unattended {Glyph.Age(since)}, was {lastHolder}";
+
     public static string OpenChildren(long count) => $"{count} open";
 }
 

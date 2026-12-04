@@ -50,7 +50,9 @@ public sealed record ClaimView(
     DateTimeOffset ExpiresAt,
     bool Expired,
     string? HeldBySession,
-    string? ClaimedBy);
+    string? ClaimedBy,
+    bool Unattended,
+    DateTimeOffset? UnattendedSince);
 
 public sealed record JournalEventView(
     long Seq,

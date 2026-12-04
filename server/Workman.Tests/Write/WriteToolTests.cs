@@ -199,7 +199,7 @@ public sealed class WriteToolTests(PostgresFixture fixture)
         await using var other = await server.ConnectAsync(ReadServer.ControllerToken, Ct);
         await ReadServer.CallAsync(other, "work_brief", null, Ct);
 
-        Assert.Equal(ItemStatus.Ready, await world.StatusAsync("1.1"));
+        Assert.Equal(ItemStatus.InProgress, await world.StatusAsync("1.1"));
         Assert.Contains("claim_expired", await WriteSeed.EventKindsAsync(world, world.TaskId));
     }
 

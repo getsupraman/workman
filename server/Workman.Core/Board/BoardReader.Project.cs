@@ -112,6 +112,11 @@ public sealed partial class BoardReader
     /// </summary>
     private async Task<string> RunNextAsync(ProjectRunRow run, CancellationToken cancellationToken)
     {
+        if (await board.UnattendedAsync(run.Id, cancellationToken) is [var unattended, ..])
+        {
+            return ResumeNext(unattended);
+        }
+
         var frontier = await queries.ReadyFrontierAsync(run.Id, _clock.GetUtcNow(), cancellationToken);
         if (frontier.Count > 0)
         {

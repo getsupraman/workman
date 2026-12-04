@@ -15,10 +15,9 @@ public sealed class Housekeeping(NpgsqlDataSource dataSource)
     private readonly WorkmanConnections _connections = new(dataSource);
 
     /// <summary>
-    /// doc 07 §5. The unique index makes an overlapping claim impossible; this makes an expired one
-    /// <em>visible</em>: the lease is released, a <c>claim_expired</c> event records it, and the
-    /// item returns to <c>ready</c> so the frontier offers it again. A parked agent stops writing,
-    /// its lease lapses, and the store says so.
+    /// doc 07 §5, doc 16 §2. The unique index makes an overlapping claim impossible; this makes an expired one
+    /// <em>visible</em>: the lease is released and a <c>claim_expired</c> event records it. The status stays —
+    /// time changes leases, never facts — so a lapsed <c>in_progress</c> item is unattended, not ready again.
     /// </summary>
     public async Task<int> SweepAsync(Guid workspaceId, CancellationToken cancellationToken = default)
     {
@@ -33,18 +32,11 @@ public sealed class Housekeeping(NpgsqlDataSource dataSource)
                  AND c.released_at IS NULL
                  AND c.expires_at < now()
               RETURNING c.item_id, c.agent_name, c.expires_at, i.ref
-            ),
-            returned AS (
-              UPDATE item i
-                 SET status = 'ready'
-                FROM expired e
-               WHERE i.id = e.item_id AND i.status = 'in_progress'
-              RETURNING i.id
             )
             INSERT INTO event (workspace_id, item_id, actor, role, kind, payload, summary)
             SELECT @workspace, e.item_id, e.agent_name, 'system'::actor_role, 'claim_expired',
                    jsonb_build_object('agent', e.agent_name, 'expired_at', e.expires_at),
-                   e.ref || ' claim by ' || e.agent_name || ' expired — returned to ready'
+                   e.ref || ' claim by ' || e.agent_name || ' expired — lease released, status unchanged'
             FROM   expired e;
             """;
 

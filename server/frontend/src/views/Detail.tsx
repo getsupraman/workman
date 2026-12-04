@@ -47,7 +47,8 @@ export default function Detail(props: Props) {
     const list: ([string, string] | false | null | undefined | '')[] = [
       ['kind', p().item.kind],
       commit() !== undefined && ['commit', commit()!],
-      c && open() && ['claimed by', claimHolder(c)],
+      c && open() && (c.unattended ? ['last held by', claimHolder(c)] : ['claimed by', claimHolder(c)]),
+      c?.unattended && c.unattendedSince && open() && ['unattended', ago(c.unattendedSince, p().asOf)],
       c?.tree && open() && ['tree', c.tree],
       p().priority !== 0 && ['priority', String(p().priority)],
       p().severity && ['severity', p().severity!],

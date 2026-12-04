@@ -782,7 +782,9 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
                    h.label                      AS "HeldBy",
                    i.verify_cmd                 AS "VerifyCmd",
                    i.verify_manual              AS "VerifyManual",
-                   coalesce(v.confirmed, 0)::int AS "Confirmations"
+                   coalesce(v.confirmed, 0)::int AS "Confirmations",
+                   u.holder                     AS "LastHolder",
+                   u.lapsed_at                  AS "LapsedAt"
             FROM   item i
             JOIN   item_kind k ON k.key = i.kind
             LEFT   JOIN item s ON s.id = i.ref_scope_id AND s.id <> i.id
@@ -804,6 +806,12 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
                      FROM   claim cc LEFT JOIN agent_session hs ON hs.id = cc.session_id
                      WHERE  cc.item_id = i.id AND cc.released_at IS NULL AND cc.expires_at >= now()
                      LIMIT  1) h ON true
+            LEFT   JOIN LATERAL (
+                     SELECT {Leases.Holder} AS holder, {Leases.LapsedAt} AS lapsed_at
+                     FROM   claim c LEFT JOIN agent_session hs ON hs.id = c.session_id
+                     WHERE  c.item_id = i.id AND i.status = 'in_progress' AND h.label IS NULL
+                     ORDER  BY c.acquired_at DESC
+                     LIMIT  1) u ON true
             {WorkmanQueries.Rollup}
             WHERE  i.id = ANY(@ids);
             """;
@@ -875,7 +883,9 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
     /// doc 07 §5 — a lapsed lease stays the top-ranked attention line (doc 06 §5) even after the
     /// sweep has released it, because the sweep answers *who holds this* and the line answers *who
     /// picks it up*. It clears itself the moment someone takes a live claim, so it never needs a
-    /// time window to stop nagging.
+    /// time window to stop nagging. doc 16 §2: one row per item, its last claim; <see cref="ClaimRow.ExpiresAt"/> is
+    /// when that lease lapsed, a revoke included, and <see cref="ClaimRow.Unattended"/> says the item is still
+    /// <c>in_progress</c>. A run's rows fold into one attention line.
     /// </summary>
     public async Task<IReadOnlyList<ClaimRow>> ExpiredClaimsAsync(
         Guid scopeItemId,
@@ -889,34 +899,74 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
     {
         const string sql =
             $"""
-             SELECT "ItemRef", "QualifiedRef", "AgentName", "ExpiresAt", "Tree", item_id AS "ItemId", "ForScope" FROM (
+             SELECT "ItemRef", "QualifiedRef", "AgentName", "ExpiresAt", "Tree", item_id AS "ItemId",
+                    "Unattended", "RunId", "RunRef", "RunQualifiedRef", "ForScope" FROM (
                SELECT DISTINCT ON (sc.id, c.item_id)
                       i.ref        AS "ItemRef",
                       CASE WHEN s.ref IS NULL THEN i.ref ELSE s.ref || '/' || i.ref END
                                    AS "QualifiedRef",
-                      coalesce(hs.name, c.agent_name) || coalesce(' (for ' || c.claimed_by || ')', '') AS "AgentName",
-                      c.expires_at AS "ExpiresAt",
+                      {Leases.Holder} AS "AgentName",
+                      {Leases.LapsedAt} AS "ExpiresAt",
                       c.tree       AS "Tree",
                       c.item_id,
+                      i.status = 'in_progress' AS "Unattended",
+                      run.id        AS "RunId",
+                      run.ref       AS "RunRef",
+                      run.qualified AS "RunQualifiedRef",
                       {Scoped.Column}
                FROM   claim c
                JOIN   item i ON i.id = c.item_id
                {Scoped.JoinItem}
                LEFT   JOIN item s ON s.id = i.ref_scope_id AND s.id <> i.id
                LEFT   JOIN agent_session hs ON hs.id = c.session_id
-               WHERE  c.expires_at < now()
-                 AND  (c.released_at IS NULL OR c.release_reason = 'expired')
+               {Leases.RunOf}
+               WHERE  {Leases.Lapsed}
                  AND  i.status NOT IN ('done','cancelled','superseded')
-                 AND  NOT EXISTS (SELECT 1 FROM claim live
-                                  WHERE live.item_id = c.item_id
-                                    AND live.released_at IS NULL
-                                    AND live.expires_at >= now())
-               ORDER  BY sc.id, c.item_id, c.expires_at DESC
+                 AND  {Leases.NoLiveClaim}
+               ORDER  BY sc.id, c.item_id, c.acquired_at DESC
              ) lapsed
              ORDER  BY "ExpiresAt";
              """;
 
         return await ScopedAsync<ClaimRow>(sql, new { scopes = Scoped.Ids(scopeItemIds) }, cancellationToken);
+    }
+
+    /// <summary>
+    /// doc 16 §2 — the <c>in_progress</c> items under the scope that no live claim holds, oldest lapse first, each
+    /// with its last holder. An item that was never claimed has no holder to resume it and is not here (it is
+    /// stale in-progress instead).
+    /// </summary>
+    public async Task<IReadOnlyList<UnattendedRow>> UnattendedAsync(
+        Guid scopeItemId,
+        CancellationToken cancellationToken = default)
+    {
+        const string sql =
+            $"""
+             SELECT i.id         AS "Id",
+                    i.ref        AS "Ref",
+                    CASE WHEN s.ref IS NULL THEN i.ref ELSE s.ref || '/' || i.ref END AS "QualifiedRef",
+                    i.kind       AS "Kind",
+                    i.title      AS "Title",
+                    i.verify_cmd AS "VerifyCmd",
+                    last.holder  AS "Holder",
+                    last.lapsed_at AS "LapsedAt",
+                    last.tree    AS "Tree"
+             FROM   item i
+             LEFT   JOIN item s ON s.id = i.ref_scope_id AND s.id <> i.id
+             JOIN   LATERAL (
+                      SELECT {Leases.Holder} AS holder, {Leases.LapsedAt} AS lapsed_at, c.tree
+                      FROM   claim c
+                      LEFT   JOIN agent_session hs ON hs.id = c.session_id
+                      WHERE  c.item_id = i.id
+                      ORDER  BY c.acquired_at DESC
+                      LIMIT  1) last ON true
+             WHERE  i.status = 'in_progress'
+               AND  {InScope}
+               AND  {Leases.NoLiveClaim}
+             ORDER  BY last.lapsed_at, i.seq;
+             """;
+
+        return await ListAsync<UnattendedRow>(sql, new { scope = scopeItemId }, cancellationToken);
     }
 
     /// <summary>

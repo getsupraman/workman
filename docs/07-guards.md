@@ -57,7 +57,7 @@ open ──▶ ready ──▶ in_progress ──▶ review ──▶ done
 | `in_progress` | `blocked` | requires `reason`. Records a `blocked` event. |
 | `in_progress` | `review` | free. |
 | `review`/`in_progress` | `done` | **the five conditions, §3.** |
-| `ready`, once started | `done` | **the five conditions, §3**, unchanged. Only for an item with `started_at` set — one whose lease lapsed and the sweep returned to `ready` (§5). A never-started `ready` item is still refused: `done is not reachable from ready`. |
+| `ready`, once started | `done` | **the five conditions, §3**, unchanged. Only for an item with `started_at` set — one the sweep returned to `ready` before leases stopped moving status (doc 16 §2); a lapse now leaves the item `in_progress`, and it closes from there. A never-started `ready` item is still refused: `done is not reachable from ready`. |
 | `open`/`ready`, with the bundle | `done` | **the five conditions, §3**, unchanged, checked after the call's own `verify` and `criteria` are written in the same transaction (the one-call close, below). Without `verify` or `criteria` a never-started item is refused as above. |
 | `review`/`in_progress` | `in_progress` | rework. Records the attempt count; **a fresh worker, not the old one** — that is orchestration doctrine, not a schema rule. |
 | any non-terminal | `cancelled` | requires `reason`. `destructiveHint: true`. |
@@ -71,6 +71,10 @@ open ──▶ ready ──▶ in_progress ──▶ review ──▶ done
 > reachable from ready"* until a ceremonial `work_status(in_progress)`. A lapsed lease is a timer, not
 > a return to the queue, so a started item now closes from `ready` — every §3 condition still applies,
 > and the evidence it reads is all of the item's verifications, not those of the current claim.
+
+> **Changed 2026-12-04 (ops-feedback/2, doc 16 §2).** A lapsed lease no longer moves the status at all:
+> the item stays `in_progress`, unattended, and closes from there. The `ready` row above remains for items
+> the sweep returned to `ready` before this change.
 
 > **Changed 2026-10-22 (ws/8).** The `in_progress` row locked the run: every unit fell back to the
 > run's key, so two units of one run in separate git worktrees could not both be in progress — the
@@ -291,8 +295,10 @@ Any other open child still fails condition 3 as before, and the refusal rolls ba
 | **Holder** | the session that took it; with no session, the agent name **and** the user (`holder_user_id`). OAuth users share role names, so a name alone would make user A's claim user B's. A claim with no user is the caller's only if the caller has no user either. |
 | **Heartbeat** | any write by the claim holder extends it. No separate heartbeat call — a tool that needs a keep-alive gets forgotten. |
 | **Expiry** | the lease lapses; the item stays `in_progress` but the claim shows expired. |
-| **Sweep** | on any `work_brief`/`work_next`/`work_status`, expired claims are released with a `claim_expired` event and the item returns to `ready`. |
-| **Surfacing** | an expired claim is the **top-ranked** attention line (doc 06 §5). |
+| **Sweep** | on any `work_brief`/`work_next`/`work_status`, expired claims are released with a `claim_expired` event. **The status is unchanged** (doc 16 §2): time changes leases, never facts. Revoking a session or releasing its name releases its claims the same way (`claim_revoked`, `claim_session_released`). |
+| **Unattended** | derived, never stored: an item `in_progress` with no live claim. *Since* is when its last claim lapsed (its expiry, or its release if a revoke came first); its *last holder* is that claim's session. Nothing returns it to `ready` on its own — only an actor moves it. `work_get`, `work_tree` and the board flag it (`unattended 2h, was wk-a`), the dashboard's Working now shows it, and `work_next` and the brief's NEXT offer it as *resume or take over*, above and apart from the `ready` frontier. |
+| **Take-over** | a new claim on an unattended item by another holder is journalled `claim_taken_over` (payload `previous_holder`, `lapsed_at`); by the same holder, `claim_resumed`. A first claim stays `claim_acquired`. |
+| **Surfacing** | lapsed leases are the **top-ranked** attention source (doc 06 §5), folded into **one line per run**: one lease reads as before (`1.2 claim by X expired 1h ago — work_status(…) to retake it`, with its tree); several read as the count and the oldest, with `work_next(scope:"<run>")`, which lists them, and the retake of the oldest. An unattended item is not repeated as stale in-progress. |
 
 Two Postgres guarantees from U1 carry this, and both are tested in **both directions**:
 

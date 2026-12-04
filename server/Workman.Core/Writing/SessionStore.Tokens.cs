@@ -429,8 +429,8 @@ public sealed partial class SessionStore
 
     /// <summary>
     /// doc 14 §2 — the token stops authenticating and the session lets go of what it held. A
-    /// released claim is handled as an expired one is (<see cref="Housekeeping.SweepAsync"/>): its
-    /// item returns to <c>ready</c> and the journal says why, so the frontier offers it again.
+    /// released claim is handled as an expired one is (<see cref="Housekeeping.SweepAsync"/>): the lease
+    /// goes and the journal says why; the item keeps its status and shows as unattended (doc 16 §2).
     /// </summary>
     public Task RevokeAsync(Guid sessionId, ActorRole role, CancellationToken cancellationToken = default)
         => RevokeAsync(sessionId, new Actor(Pg.Label(role), role), cancellationToken);
@@ -450,13 +450,6 @@ public sealed partial class SessionStore
                  AND c.session_id = @session
                  AND c.released_at IS NULL
               RETURNING c.item_id, i.workspace_id, i.ref
-            ),
-            returned AS (
-              UPDATE item i
-                 SET status = 'ready'
-                FROM released r
-               WHERE i.id = r.item_id AND i.status = 'in_progress'
-              RETURNING i.id
             )
             INSERT INTO event (workspace_id, item_id, actor, role, kind, payload, summary, session_id)
             SELECT r.workspace_id, r.item_id, @actor, @role::actor_role, 'claim_revoked',

@@ -31,7 +31,7 @@ public sealed partial class SessionStore
     /// doc 11 — frees a session name for the next mint without deleting the row: claims, events and
     /// evidence keep pointing at it under a tombstone name, its token is revoked and its client key let
     /// go. A session that still holds live claims of its own is refused; revoking it releases them first. A claim
-    /// another session took for it (mcp-fit/6) does not refuse: it is released, and its item returns to ready.
+    /// another session took for it (mcp-fit/6) does not refuse: it is released, and its item keeps its status (doc 16 §2).
     /// </summary>
     public async Task<ReleaseResult> ReleaseNameAsync(
         Guid workspaceId,
@@ -84,13 +84,6 @@ public sealed partial class SessionStore
                  AND c.released_at IS NULL
                  AND c.claimed_by IS NOT NULL
               RETURNING c.item_id, i.ref, c.claimed_by
-            ),
-            returned AS (
-              UPDATE item i
-                 SET status = 'ready'
-                FROM released r
-               WHERE i.id = r.item_id AND i.status = 'in_progress'
-              RETURNING i.id
             )
             INSERT INTO event (workspace_id, item_id, actor, role, kind, payload, summary, session_id)
             SELECT @workspace, r.item_id, @actor, @role::actor_role, 'claim_session_released',

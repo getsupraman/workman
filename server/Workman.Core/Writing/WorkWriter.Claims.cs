@@ -2,6 +2,7 @@ using System.Data;
 using Dapper;
 using Npgsql;
 using Workman.Core.Domain;
+using Workman.Core.Queries;
 using Workman.Core.Rendering;
 
 namespace Workman.Core.Writing;
@@ -95,7 +96,7 @@ public sealed partial class WorkWriter
                 $"{HolderText(live)} holds a live claim on {item.Ref}; {Lease(live)}",
                 "work_next() for something else that is ready",
                 $"{retake} once that lease lapses — "
-                + "the sweep releases it and returns the item to ready");
+                + "the sweep releases it and you take it over");
         }
 
         var routes = new List<string>
@@ -318,6 +319,10 @@ public sealed partial class WorkWriter
             return $"extended, held by {label}";
         }
 
+        var lapsed = item.Status == ItemStatus.InProgress
+            ? await LapsedClaimAsync(connection, transaction, item.Id, cancellationToken)
+            : null;
+
         const string acquire =
             """
             INSERT INTO claim
@@ -350,14 +355,22 @@ public sealed partial class WorkWriter
             transaction,
             cancellationToken: cancellationToken));
 
+        var (kind, how) = lapsed switch
+        {
+            null => ("claim_acquired", "claimed"),
+            _ when SameHolder(lapsed, holder) => ("claim_resumed", "resumed"),
+            _ => ("claim_taken_over", $"taken over from {Glyph.Flat(lapsed.Holder)}"),
+        };
+        var lapse = lapsed is null ? string.Empty : $" (lease lapsed {Glyph.Ago(Since(lapsed.LapsedAt))})";
+
         await EventAsync(
             connection,
             transaction,
             item.WorkspaceId,
             item.Id,
             actor,
-            "claim_acquired",
-            $"{item.Ref} claimed by {label} for {ttl}m",
+            kind,
+            $"{item.Ref} {how} by {label} for {ttl}m{lapse}",
             new
             {
                 agent = actor.Name,
@@ -366,10 +379,59 @@ public sealed partial class WorkWriter
                 serialization_key = treeLock.Key,
                 tree = treeLock.Tree,
                 ttl_minutes = ttl,
+                previous_holder = lapsed?.Holder,
+                lapsed_at = lapsed?.LapsedAt,
             },
             cancellationToken);
 
-        return $"acquired by {label}, {ttl}m lease on \"{Glyph.Flat(treeLock.Key)}\"";
+        return lapsed is null
+            ? $"acquired by {label}, {ttl}m lease on \"{Glyph.Flat(treeLock.Key)}\""
+            : $"{how} by {label}{lapse}, {ttl}m lease on \"{Glyph.Flat(treeLock.Key)}\"";
+    }
+
+    /// <summary>The last claim of an unattended item: who held it and when its lease went (doc 16 §2).</summary>
+    private sealed record LapsedClaim(
+        Guid? SessionId,
+        string AgentName,
+        Guid? HolderUserId,
+        string Holder,
+        DateTimeOffset LapsedAt);
+
+    /// <summary>
+    /// doc 16 §2 — an <c>in_progress</c> item whose claim is gone is unattended, and the next claim on it is a
+    /// resume by the same holder or a take-over by another. Read before the new claim is inserted.
+    /// </summary>
+    private static Task<LapsedClaim?> LapsedClaimAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid itemId,
+        CancellationToken cancellationToken)
+        => connection.QuerySingleOrDefaultAsync<LapsedClaim?>(new CommandDefinition(
+            $"""
+            SELECT c.session_id     AS "SessionId",
+                   c.agent_name     AS "AgentName",
+                   c.holder_user_id AS "HolderUserId",
+                   {Leases.Holder}  AS "Holder",
+                   {Leases.LapsedAt}    AS "LapsedAt"
+            FROM   claim c
+            LEFT   JOIN agent_session hs ON hs.id = c.session_id
+            WHERE  c.item_id = @item
+            ORDER  BY c.acquired_at DESC
+            LIMIT  1;
+            """,
+            new { item = itemId },
+            transaction,
+            cancellationToken: cancellationToken));
+
+    private static bool SameHolder(LapsedClaim lapsed, Actor holder)
+        => lapsed.SessionId is { } session
+            ? session == holder.SessionId
+            : lapsed.AgentName == holder.Name && lapsed.HolderUserId == holder.UserId;
+
+    private static TimeSpan Since(DateTimeOffset at)
+    {
+        var span = DateTimeOffset.UtcNow - at;
+        return span < TimeSpan.Zero ? TimeSpan.Zero : span;
     }
 
     /// <summary>Parameters whose nulls still carry a type, which a <c>CASE</c> or <c>coalesce</c> cannot infer.</summary>

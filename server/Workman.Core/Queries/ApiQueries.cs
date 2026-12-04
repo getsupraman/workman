@@ -140,8 +140,8 @@ public sealed partial class ApiQueries(NpgsqlDataSource dataSource)
     }
 
     /// <summary>
-    /// One claim per claimed item under the scopes — the predicate of
-    /// <see cref="BoardQueries.LiveClaimsAsync"/>, so WORKING NOW keeps a lapsed lease the sweep released.
+    /// One claim per claimed item under the scopes, the live one first, so WORKING NOW keeps a lapsed lease the sweep
+    /// released. doc 16 §2: an <c>in_progress</c> item whose session was revoked or released stays too, unattended.
     /// </summary>
     public async Task<IReadOnlyList<ClaimDetail>> HeldClaimsAsync(
         IReadOnlyCollection<Guid> scopeIds,
@@ -153,7 +153,7 @@ public sealed partial class ApiQueries(NpgsqlDataSource dataSource)
                     {ClaimColumns}
              FROM   claim c
              JOIN   item i ON i.id = c.item_id
-             WHERE  (c.released_at IS NULL OR c.release_reason = 'expired')
+             WHERE  (c.released_at IS NULL OR {Leases.Lapsed})
                AND  i.status NOT IN {Closed}
                AND  (i.id = ANY(@scopes) OR i.ancestors && @scopes)
              ORDER  BY c.item_id, (c.released_at IS NULL) DESC, c.expires_at DESC;
@@ -173,6 +173,7 @@ public sealed partial class ApiQueries(NpgsqlDataSource dataSource)
             $"""
              SELECT {ClaimColumns}
              FROM   claim c
+             JOIN   item i ON i.id = c.item_id
              WHERE  c.released_at IS NULL AND c.session_id = ANY(@sessions)
              ORDER  BY c.acquired_at DESC, c.id;
              """;
@@ -194,7 +195,9 @@ public sealed partial class ApiQueries(NpgsqlDataSource dataSource)
         c.heartbeat_at AS "HeartbeatAt",
         c.expires_at   AS "ExpiresAt",
         c.released_at  AS "ReleasedAt",
-        c.claimed_by   AS "ClaimedBy"
+        c.claimed_by   AS "ClaimedBy",
+        (i.status = 'in_progress' AND (c.released_at IS NOT NULL OR c.expires_at < now())) AS "Unattended",
+        least(coalesce(c.released_at, c.expires_at), c.expires_at) AS "LapsedAt"
         """;
 
     private const string SessionColumns =

@@ -93,13 +93,13 @@ public sealed class DelegatedClaimTests(PostgresFixture fixture)
         Assert.Equal(ReleaseOutcome.Released, released.Outcome);
         Assert.Empty(await ClaimsAsync(world, live: true));
         Assert.Equal("session_released", Assert.Single(await ClaimsAsync(world)).ReleaseReason);
-        Assert.Equal(ItemStatus.Ready, await world.StatusAsync("1.1"));
+        Assert.Equal(ItemStatus.InProgress, await world.StatusAsync("1.1"));
         Assert.Contains("claim_session_released", await WriteSeed.EventKindsAsync(world, world.TaskId));
 
         Assert.False((await Start(world, "1.2", controller, forSession: "wk-b")).Refused);
         await sessions.RevokeAsync(second, controller, Ct);
         Assert.Empty(await ClaimsAsync(world, live: true));
-        Assert.Equal(ItemStatus.Ready, await world.StatusAsync("1.2"));
+        Assert.Equal(ItemStatus.InProgress, await world.StatusAsync("1.2"));
     }
 
     /// <summary>The refusal for a session's own claims stays as it was: only a claim taken for it is let go.</summary>

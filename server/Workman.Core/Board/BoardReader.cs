@@ -280,7 +280,12 @@ public sealed partial class BoardReader(WorkmanQueries queries, BoardQueries boa
             Where: Where(item, subtree),
             Next: IsWorkerVariant(variant)
                 ? WorkerNext(callable)
-                : Next(item, frontier, subtree, await board.OpenDerivedAsync(item.Id, cancellationToken)),
+                : Next(
+                    item,
+                    frontier,
+                    subtree,
+                    await board.OpenDerivedAsync(item.Id, cancellationToken),
+                    await board.UnattendedAsync(item.Id, cancellationToken)),
             Binding: [.. constraints.Take(IsWorkerVariant(variant) ? constraints.Count : BriefBindingCap).Select(ToBinding)],
             BindingTotal: constraints.Count,
             Assumptions: [.. assumptions.Take(BriefAssumptionCap).Select(ToAssumption)],
@@ -436,20 +441,13 @@ public sealed partial class BoardReader(WorkmanQueries queries, BoardQueries boa
         var homeRef = await HomeRefAsync(item, cancellationToken);
         string Shown(string reference, string? qualified) => ShownRef(reference, qualified, homeRef);
 
-        foreach (var claim in await board.ExpiredClaimsAsync(item.Id, cancellationToken))
+        var lapsed = await board.ExpiredClaimsAsync(item.Id, cancellationToken);
+        foreach (var run in lapsed.GroupBy(c => c.RunId))
         {
-            var (on, tree) = claim.Tree is { } t
-                ? ($" on tree \"{Glyph.Flat(t)}\"", $", tree:\"{t}\"")
-                : (string.Empty, string.Empty);
-            var shown = Shown(claim.ItemRef, claim.QualifiedRef);
-
-            lines.Add(new AttentionLine(
-                AttentionRank.ExpiredClaim,
-                $"{shown} claim by {claim.AgentName}{on} expired {Glyph.Ago(Since(claim.ExpiresAt))}",
-                $"work_status(ref:\"{shown}\", to:\"in_progress\"{tree}) to retake it",
-                claim.ItemRef,
-                claim.QualifiedRef));
+            lines.Add(LapsedLine([.. run], Shown));
         }
+
+        var folded = lapsed.Select(c => c.ItemId).ToHashSet();
 
         foreach (var blocker in await board.BlockerFindingsAsync(item.Id, cancellationToken))
         {
@@ -559,7 +557,9 @@ public sealed partial class BoardReader(WorkmanQueries queries, BoardQueries boa
                 $"work_note(acknowledge:\"{named}\")"));
         }
 
-        foreach (var stale in await board.StaleInProgressAsync(item.Id, StaleHours, cancellationToken))
+        // doc 16 §2: an unattended item is already counted in its run's lease line; one fact, one line.
+        foreach (var stale in (await board.StaleInProgressAsync(item.Id, StaleHours, cancellationToken))
+                     .Where(s => !folded.Contains(s.Id)))
         {
             var shown = Shown(stale.Ref, stale.QualifiedRef);
             lines.Add(new AttentionLine(
@@ -571,6 +571,42 @@ public sealed partial class BoardReader(WorkmanQueries queries, BoardQueries boa
         }
 
         return lines;
+    }
+
+    /// <summary>
+    /// doc 16 §2 — every lapsed lease of one run is one attention line, oldest first (<paramref name="run"/> is
+    /// ordered by lapse). One lease reads as it always did, with the call that retakes it on its tree; several read
+    /// as a count and the oldest, with <c>work_next</c>, which lists them all, and the retake of the oldest beside it.
+    /// </summary>
+    private static AttentionLine LapsedLine(IReadOnlyList<ClaimRow> run, Func<string, string?, string> shown)
+    {
+        var oldest = run[0];
+        var (on, tree) = oldest.Tree is { } t
+            ? ($" on tree \"{Glyph.Flat(t)}\"", $", tree:\"{t}\"")
+            : (string.Empty, string.Empty);
+        var item = shown(oldest.ItemRef, oldest.QualifiedRef);
+        var retake = $"work_status(ref:\"{item}\", to:\"in_progress\"{tree})";
+        var ago = Glyph.Ago(Since(oldest.ExpiresAt));
+
+        if (run.Count == 1)
+        {
+            return new AttentionLine(
+                AttentionRank.ExpiredClaim,
+                $"{item} claim by {oldest.AgentName}{on} expired {ago}",
+                $"{retake} to retake it",
+                oldest.ItemRef,
+                oldest.QualifiedRef);
+        }
+
+        var scope = oldest.RunRef is { } runRef ? shown(runRef, oldest.RunQualifiedRef) : null;
+        return new AttentionLine(
+            AttentionRank.ExpiredClaim,
+            $"{run.Count} lapsed leases{(scope is null ? string.Empty : $" in {scope}")}, "
+            + $"oldest {item} by {oldest.AgentName}{on} {ago}",
+            scope is null ? "work_next() lists them" : $"work_next(scope:\"{scope}\") lists them",
+            oldest.ItemRef,
+            oldest.QualifiedRef,
+            $"{retake} to resume or take over the oldest");
     }
 
     /// <summary>
@@ -790,8 +826,14 @@ public sealed partial class BoardReader(WorkmanQueries queries, BoardQueries boa
         ScopeRef item,
         IReadOnlyList<ReadyItem> frontier,
         IReadOnlyList<SubtreeNode> subtree,
-        IReadOnlyList<ItemFacts> derived)
+        IReadOnlyList<ItemFacts> derived,
+        IReadOnlyList<UnattendedRow> unattended)
     {
+        if (unattended.Count > 0)
+        {
+            return ResumeNext(unattended[0]);
+        }
+
         if (frontier.Count > 0)
         {
             var first = frontier[0];
@@ -828,6 +870,18 @@ public sealed partial class BoardReader(WorkmanQueries queries, BoardQueries boa
         }
 
         return $"work_status(ref:\"{item.Ref}\", to:\"done\") — every child is closed";
+    }
+
+    /// <summary>
+    /// doc 16 §2 — started work whose lease lapsed comes before fresh work, and says it is a resume or a take-over,
+    /// with whom it was and how long ago, so nobody mistakes it for an item never begun.
+    /// </summary>
+    internal static string ResumeNext(UnattendedRow oldest)
+    {
+        var shown = oldest.Ref;
+        var tree = oldest.Tree is { } t ? $", tree:\"{t}\"" : string.Empty;
+        return $"work_status(ref:\"{shown}\", to:\"in_progress\"{tree}) — resume or take over: in progress, "
+             + $"last held by {Glyph.Flat(oldest.Holder)}, lease lapsed {Glyph.Ago(Since(oldest.LapsedAt))}";
     }
 
     /// <summary>

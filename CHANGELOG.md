@@ -5,6 +5,34 @@ All notable changes to the Workman server and the `workman` plugin are recorded 
 [Semantic Versioning](https://semver.org/). The server's version is `serverInfo.version`; the plugin's is
 `plugin/.claude-plugin/plugin.json`.
 
+## [Unreleased]
+
+### Changed
+
+- **A lapsed claim keeps the status (behaviour change, doc 16 §2).** The lease sweep, revoking a session and
+  releasing a session's name still release the claim and journal `claim_expired` / `claim_revoked` /
+  `claim_session_released`, but no longer move an `in_progress` item back to `ready`: time changes leases, never
+  facts. The sweep's event summary now reads "… expired — lease released, status unchanged". Such an item is
+  *unattended* — derived, not stored: `in_progress` with no live claim, since its last lease lapsed, last held by
+  that claim's session. Nothing returns it to `ready` on its own; an actor moves it, or a session resumes or takes
+  it over. It closes from `in_progress`; items already returned to `ready` before this change still close from
+  `ready` as before. No migration.
+- **Unattended items are shown as such.** `work_get`, `work_tree` and the board flag them (`unattended 2h, was
+  wk-a`). `work_next` lists them in a "RESUME OR TAKE OVER" block above the ready frontier, never inside it, and
+  the brief's NEXT (and the project brief's per-run next) offers the oldest as resume or take over, with its last
+  holder and how long ago its lease lapsed. The dashboard's Working now and item page show them unattended, with
+  the last holder; `/api/v1` claims gain `unattended` and `unattendedSince`, and `expired` is also true for a claim
+  released by a revoke.
+- **Attention folds lapsed leases into one line per run.** One lapsed lease reads as before; several in a run read
+  as the count and the oldest, with `work_next(scope:"<run>")`, which lists them, and the retake of the oldest on
+  its tree. An unattended item is no longer repeated as a stale in-progress line.
+
+### Added
+
+- **Take-over and resume are journalled.** A claim on an unattended item by another holder is `claim_taken_over`
+  (payload `previous_holder`, `lapsed_at`; summary "… taken over from X by Y … (lease lapsed …)"); by the same
+  holder it is `claim_resumed`. The journal's `claim` filter includes both.
+
 ## [3.3.0] — 2026-11-21
 
 Server 3.3.0 and plugin 3.2.0. One-call closes, confirmations by a person, claims for delegated work,
