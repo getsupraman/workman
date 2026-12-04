@@ -26,6 +26,7 @@ further.
 | [11-sessions.md](11-sessions.md) | Sessions as records: how a session gets its name and role, and where the name shows |
 | [13-dashboard.md](13-dashboard.md) | The dashboard as built: pages and URLs, readable `/r/` links, the command palette, the detail panel, the state vocabulary |
 | [14-agent-launch.md](14-agent-launch.md) | `agent_launch` and friends: launching nested Claude Code sessions with a per-session credential |
+| [16-observations.md](16-observations.md) | The observation rule: state changes only through an accountable actor's observation; leases, typed evidence, journalled refusals, paging, identity, waiting |
 | [../CHANGELOG.md](../CHANGELOG.md) | What changed in each server and plugin version, with migration notes |
 
 ## Concepts in depth

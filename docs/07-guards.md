@@ -174,7 +174,8 @@ load agents reached for `force` instead. `verify` and `criteria` bundle those wr
   refuses the call), the verification through `work_verify`'s insert with `run_by` from the token
   (`Actor.RunnerFor`), and only then does §3 run, on the result. Without the bundle nothing changes.
 - **A refusal writes nothing**: no verification, no tick, no event. It lists every unmet condition at
-  once, as above.
+  once, as above. (Planned: a separate `refused` journal event, and typed evidence for condition 2 —
+  [16-observations.md](16-observations.md) §3–§4.)
 - **Two more conditions, for the bundle's own run.** `verify.passed:false`, or a `verify.command` other
   than the item's `verify_cmd`, refuses the close even when an older green orchestrator run exists:
   the run in this call is the evidence of this close. `command`, `result_line` and `passed` are

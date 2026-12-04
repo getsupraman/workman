@@ -156,6 +156,9 @@ but the oldest live claim per tree, then restores the old index.
   expired-claim attention line. A sessionless writer prints as its role, as before.
 
 ## Claims for delegated work (mcp-fit/6)
+Planned: an expired or released lease no longer returns its item to `ready`; the item stays
+`in_progress`, unattended — [16-observations.md](16-observations.md) §2.
+
 A controller claims an item, and a nested session it launched does the work, for minutes or for hours.
 Renewal on the claiming session's calls alone let the lease lapse while the worker was busy, so the
 attention filled with "claim expired" and teams set `in_progress` only at the close. Now the
