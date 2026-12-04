@@ -317,7 +317,7 @@ Everything a human needs on landing, in one call.
     "item": ItemRef, "rollup": Rollup,
     "repos": [{ "kind": "remote" | "root", "key": "github.com/getsupraman/workman" }],   // doc 02 project_repo; may be []
     "archivedAt": "…" | null,        // doc 02; archived projects are listed, the client hides them
-    "lastActivityAt": "…" | null,    // newest journal event in the project's subtree; null = none yet
+    "lastActivityAt": "…" | null,    // newest journal event in the project's subtree, refusals left out; null = none yet
     "openRuns": 2,                   // runs not done, cancelled or superseded
     "sharing": { "members": 2, "you": true, "names": ["ana", "ben"] },   // added for sharing, additive
     "runs": [{ "item": ItemRef, "rollup": Rollup, "branch": "feat/x" | null, "worktree": "P:/…" | null,

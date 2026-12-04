@@ -54,7 +54,8 @@ All notable changes to the Workman server and the `workman` plugin are recorded 
   arguments. An identical refusal (same actor, item, tool and codes) within 10 minutes of the first is counted on it
   instead of adding a row. A failure to journal is logged and never changes the refusal returned. `work_history`
   prints such a row as `✗ <tool>: <codes>`, with `×N` when counted; `work_audit` adds a `refusals (N)` block, per
-  reason code and per tool, outside its findings. Not in attention, the inbox or the honesty counts. `/api/v1/journal`
+  reason code and per tool, outside its findings. Not in attention, the inbox or the honesty counts, and not activity: a project's or run's
+  last activity (`lastActivityAt`, `lastEventAt`, the brief's "active … ago") leaves refusals out. `/api/v1/journal`
   gains the `refused` kind filter and a `count` on refused events; the dashboard's Activity and item Activity tab
   fold refusals behind a toggle. Migration `20261204120000_RefusalTally`, additive: `refusal_tally (event_seq,
   workspace_id, count, last_at)`, a tenant table — the journal stays append-only.

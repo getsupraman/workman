@@ -72,8 +72,8 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
 
     /// <summary>
     /// Every project in the workspace, archived ones included (the caller decides what to hide),
-    /// newest activity first: the newest journal event anywhere in the project's subtree. Ref breaks
-    /// ties so the order is stable between polls.
+    /// newest activity first: the newest journal event anywhere in the project's subtree — a refusal is not activity
+    /// (doc 16 §4). Ref breaks ties so the order is stable between polls.
     /// </summary>
     public async Task<IReadOnlyList<ProjectRow>> ProjectsAsync(
         Guid workspaceId,
@@ -98,7 +98,8 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
             LEFT   JOIN LATERAL (
                      SELECT max(e.at) AS at
                      FROM   event e JOIN item x ON x.id = e.item_id
-                     WHERE  x.id = p.id OR x.ancestors @> ARRAY[p.id]::uuid[]) a ON true
+                     WHERE  (x.id = p.id OR x.ancestors @> ARRAY[p.id]::uuid[])
+                       AND  e.kind <> 'refused') a ON true
             WHERE  p.workspace_id = @workspace AND p.kind = 'project'
             ORDER  BY a.at DESC NULLS LAST, p.ref;
             """;

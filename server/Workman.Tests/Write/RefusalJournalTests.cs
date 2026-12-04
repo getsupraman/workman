@@ -5,6 +5,7 @@ using Npgsql;
 using Workman.Core.Board;
 using Workman.Core.Domain;
 using Workman.Core.Queries;
+using Workman.Core.Rendering;
 using Workman.Core.Writing;
 using Workman.Tests.Store;
 using Xunit;
@@ -247,6 +248,51 @@ public sealed class RefusalJournalTests(PostgresFixture fixture)
         var refused = Assert.Single(journal.GetProperty("events").EnumerateArray());
         Assert.Equal("refused", refused.GetProperty("kind").GetString());
         Assert.Equal(2, refused.GetProperty("count").GetInt32());
+    }
+
+    /// <summary>A refusal is not progress: an item whose closes keep being refused keeps its old activity, and stays stale.</summary>
+    [Fact]
+    public async Task An_item_whose_only_recent_events_are_refusals_keeps_its_old_last_activity_and_stays_stale()
+    {
+        var world = await WriteSeed.CreateAsync(fixture);
+        var old = DateTimeOffset.UtcNow.AddDays(-3);
+
+        await using (var owner = await fixture.DataSource.OpenConnectionAsync(Ct))
+        {
+            await using var seed = new NpgsqlCommand(
+                """
+                UPDATE item SET status = 'in_progress', started_at = @old WHERE id = @task;
+                INSERT INTO event (workspace_id, item_id, actor, role, kind, summary, at)
+                VALUES (@ws, @task, 'orchestrator-a', 'orchestrator', 'status', '1.1 open → in_progress', @old);
+                """,
+                owner);
+            seed.Parameters.AddWithValue("old", old);
+            seed.Parameters.AddWithValue("task", world.TaskId);
+            seed.Parameters.AddWithValue("ws", world.WorkspaceId);
+            await seed.ExecuteNonQueryAsync(Ct);
+        }
+
+        for (var n = 0; n < 2; n++)
+        {
+            var refused = await world.Writer.StatusAsync(
+                world.WorkspaceId, "1.1", "done", WriteSeed.Orchestrator, new StatusArgs(Commit: "a1b2c3d"), Ct);
+            Assert.True(refused.Refused, refused.Text);
+        }
+
+        Assert.NotEmpty(await RefusedAsync(world));
+
+        var board = new BoardQueries(fixture.DataSource);
+        var project = Assert.Single(await board.ProjectsAsync(world.WorkspaceId, Ct));
+        Assert.Equal(old, project.LastActivityAt!.Value, TimeSpan.FromSeconds(1));
+
+        var run = Assert.Single(
+            await new ApiQueries(fixture.DataSource).RunsAsync([world.ProjectId], Ct), r => r.Id == world.RunId);
+        Assert.Equal(old, run.LastEventAt!.Value, TimeSpan.FromSeconds(1));
+
+        Assert.Contains(await board.StaleInProgressAsync(world.RunId, 24, Ct), s => s.Id == world.TaskId);
+        Assert.Contains(
+            await world.Reader.AttentionAsync(await world.ScopeAsync("run-a"), Ct),
+            l => l.Rank == AttentionRank.StaleInProgress && l.Ref == "1.1");
     }
 
     private WorkWriter Writer(TimeProvider clock)

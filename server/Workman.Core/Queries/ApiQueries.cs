@@ -295,7 +295,8 @@ public sealed partial class ApiQueries(NpgsqlDataSource dataSource)
                        AND  (i.id = r.id OR i.ancestors @> ARRAY[r.id]::uuid[])) AS "ActiveClaims",
                     (SELECT max(e.at)
                      FROM   event e JOIN item i ON i.id = e.item_id
-                     WHERE  i.id = r.id OR i.ancestors @> ARRAY[r.id]::uuid[])  AS "LastEventAt"
+                     WHERE  (i.id = r.id OR i.ancestors @> ARRAY[r.id]::uuid[])
+                       AND  e.kind <> 'refused')                                AS "LastEventAt"
              FROM   unnest(@projects) AS pr(id)
              JOIN   item r ON r.kind = 'run' AND r.ancestors @> ARRAY[pr.id]::uuid[]
              LEFT   JOIN run_config rc ON rc.item_id = r.id

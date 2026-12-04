@@ -150,7 +150,9 @@ record.
   writing another. The count lives beside the event, in `refusal_tally` (doc 02 §12d): the event stays
   append-only like every other, and the tally is a counter keyed by its seq.
 - **Shown** in `work_history` (marked as a refusal, with its count) and as counts per reason code in
-  `work_audit`. **Not** in attention: a refusal already told its caller everything.
+  `work_audit`. **Not** in attention: a refusal already told its caller everything. Nor is it activity: a
+  project's or run's last activity, and staleness, leave refusals out — an item whose closes keep being refused
+  does not look worked on.
 
 **Must not change.** The refused write itself still writes nothing — no verification, no tick, no
 status event. A failure to journal the refusal never changes the refusal the caller gets back, and is
