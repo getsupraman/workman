@@ -6,6 +6,7 @@ namespace Workman.Core.Queries;
 /// One open item on the agenda. <see cref="Ref"/> is bare inside the scope's run and qualified outside it;
 /// <see cref="Due"/> and <see cref="NotBefore"/> are the written form (a day, or an instant in UTC); <see cref="Blockers"/>
 /// are the refs of its unfinished <c>blocks</c> blockers, <see cref="BlockerIds"/> their ids in the same order.
+/// <see cref="Run"/> is the ref of the run that owns its ref: a long section counts its rows by it (doc 16 §5).
 /// </summary>
 public sealed record AgendaRow(
     Guid Id,
@@ -18,7 +19,8 @@ public sealed record AgendaRow(
     string[] Blockers,
     DateTimeOffset? ReadySince,
     string? NotBefore = null,
-    Guid[]? BlockerIds = null);
+    Guid[]? BlockerIds = null,
+    string? Run = null);
 
 /// <summary>
 /// work_agenda's three lists, as of <see cref="Now"/>: overdue, due by <see cref="UntilEnd"/>, and ready now
@@ -52,7 +54,8 @@ public sealed partial class BoardQueries
         string? NotBefore,
         bool IsOverdue,
         bool IsDueBy,
-        bool IsActionable);
+        bool IsActionable,
+        string Run);
 
     /// <summary>
     /// The agenda under <paramref name="scopeItemId"/>. A day <paramref name="until"/> runs to the end of that day,
@@ -144,7 +147,8 @@ public sealed partial class BoardQueries
                     AND NOT EXISTS (SELECT 1 FROM item c WHERE c.parent_id = j.id
                                       AND c.status NOT IN ('done','cancelled','superseded'))
                     AND coalesce(j.nb_start <= @now, true)
-                    AND j.ready_since >= @sinceStart) AS "IsActionable"
+                    AND j.ready_since >= @sinceStart) AS "IsActionable",
+                   coalesce(rs.ref, j.ref) AS "Run"
             FROM   judged j
             LEFT   JOIN item rs ON rs.id = j.ref_scope_id AND rs.id <> j.id
             LEFT   JOIN LATERAL (
@@ -167,7 +171,7 @@ public sealed partial class BoardQueries
         }, cancellationToken);
 
         static AgendaRow Row(AgendaHit h)
-            => new(h.Id, h.Ref, h.Title, h.Status, h.Due, h.DueEnd, h.HeldBy, h.Blockers, h.ReadySince, h.NotBefore, [.. h.BlockerIds.Select(Guid.Parse)]);
+            => new(h.Id, h.Ref, h.Title, h.Status, h.Due, h.DueEnd, h.HeldBy, h.Blockers, h.ReadySince, h.NotBefore, [.. h.BlockerIds.Select(Guid.Parse)], h.Run);
 
         return new Agenda(
             bounds.Zone,

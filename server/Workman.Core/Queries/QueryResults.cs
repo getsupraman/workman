@@ -76,4 +76,5 @@ public sealed record SearchHit(
     float Rank,
     string? Tag,
     Guid? ScopeId,
-    string? ScopeRef);
+    string? ScopeRef,
+    long Total);

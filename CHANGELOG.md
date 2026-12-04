@@ -9,6 +9,24 @@ All notable changes to the Workman server and the `workman` plugin are recorded 
 
 ### Changed
 
+- **One paging contract (doc 16 §5).** Agenda sections, the attention resource, `work_threads` and `work_search`
+  page the same way: the default size is unchanged, `limit` goes up to 200 (more is clamped to 200), the total is
+  always printed, and a truncated list prints `rows 21–40 of 168` and ends with `More: <the exact call> for rows
+  41 on.` — a call that never wraps; past 100 columns its `for rows … on.` tail goes on an indented continuation.
+  A list that is not truncated prints exactly what it printed before.
+  - `work_agenda` gains `limit` (rows per list, default 20) and `after` (rows to skip in each list). A section
+    past its limit reads `OVERDUE (rows 1–20 of 24)` instead of ending in `… 4 more`, and ends with the call for
+    the next page, which pages every list alike (a list already exhausted prints `none after row 20`). A truncated
+    section spanning several runs prints its count per run under the header (`by run  run-a 12 · run-b 12`).
+  - `work_search` gains `after`. A truncated result's header adds `(rows 1–10 of 25)` after `, more hits exist`;
+    the line under `Next:` names the total, and the last line is the call for the next page. Hits that tie on rank
+    and ref are ordered by id, so pages never repeat or skip one.
+  - `work_threads`' More line names `limit:` when it is not the default.
+  - `work://attention/<scope>` takes `?limit=&after=` (default and most 200). A longer list prints
+    `--- attention (rows 1–200 of 450) under <scope> ---` and ends with
+    `More: read work://attention/<scope>?after=200 with ReadMcpResourceTool for rows 201 on.` The capped block
+    every tool appends is unchanged: its `+n more — read work://attention/<scope>` line still names the read.
+
 - **A lapsed claim keeps the status (behaviour change, doc 16 §2).** The lease sweep, revoking a session and
   releasing a session's name still release the claim and journal `claim_expired` / `claim_revoked` /
   `claim_session_released`, but no longer move an `in_progress` item back to `ready`: time changes leases, never

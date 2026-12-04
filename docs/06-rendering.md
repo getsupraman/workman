@@ -367,7 +367,9 @@ them all, as "What may be shortened" requires of a count cap:
 +4 more — read work://attention/run-a with ReadMcpResourceTool
 ```
 
-`work://attention/<scope>` prints every line, ranked, uncapped (doc 01 §8). No tool lists exactly
+`work://attention/<scope>` prints every line, ranked, in pages of 200 (doc 01 §8); a longer list prints
+`--- attention (rows 1–200 of 450) under <scope> ---` and ends with
+`More: read work://attention/<scope>?after=200 with ReadMcpResourceTool for rows 201 on.` (doc 16 §5). No tool lists exactly
 these lines — expired claims and phase gates appear nowhere else — so the route is that resource.
 
 > **Changed 2026-10-26 (attention-cap).** The header gave the shown count and nothing listed the

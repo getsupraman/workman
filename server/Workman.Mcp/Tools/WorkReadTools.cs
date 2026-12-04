@@ -185,6 +185,8 @@ public sealed class WorkReadTools(
         int limit = 10,
         [Description("Only hits under this ref. Omit for the whole workspace.")]
         string? scope = null,
+        [Description("Hits to skip.")]
+        int after = 0,
         CancellationToken cancellationToken = default)
     {
         var scoped = !string.IsNullOrWhiteSpace(scope);
@@ -200,6 +202,7 @@ public sealed class WorkReadTools(
             found.WorkspaceId,
             q ?? string.Empty,
             Clamp(limit, 1, SearchCap),
+            Math.Max(after, 0),
             scoped ? found : null,
             history: caller.Actor.Role != ActorRole.Worker,
             cancellationToken);
@@ -221,6 +224,10 @@ public sealed class WorkReadTools(
         string? since = null,
         [Description("A run or item ref. Omit for your project.")]
         string? scope = null,
+        [Description("Rows per list, at most 200.")]
+        int limit = BoardReader.AgendaDefaultLimit,
+        [Description("Rows to skip.")]
+        int after = 0,
         CancellationToken cancellationToken = default)
     {
         var (untilValue, untilProblem) = string.IsNullOrWhiteSpace(until)
@@ -247,7 +254,8 @@ public sealed class WorkReadTools(
             return Text(ScopeExplain.Text(resolved, "work_agenda", scope, asked));
         }
 
-        var body = await reader.AgendaAsync(found, window, sinceValue, cancellationToken);
+        var body = await reader.AgendaAsync(
+            found, window, sinceValue, Clamp(limit, 1, Paging.MaxLimit), Math.Max(after, 0), cancellationToken);
         return Text(Attention.Append(body, await reader.AttentionAsync(found, cancellationToken)));
     }
 
@@ -266,14 +274,14 @@ public sealed class WorkReadTools(
         [Description("Comma-separated: assumptions, findings, followups, notes, stale, deps. Omit for all.")]
         string? include = null,
         [Description("Rows per page. Default 100.")]
-        int limit = 100,
+        int limit = BoardReader.ThreadsDefaultLimit,
         [Description("Rows to skip: the More line's cursor.")]
         int after = 0,
         CancellationToken cancellationToken = default)
         => await WithScopeAsync(
             "work_threads",
             scope,
-            found => reader.ThreadsAsync(found, Split(include), Clamp(limit, 1, 200), Math.Max(after, 0), cancellationToken),
+            found => reader.ThreadsAsync(found, Split(include), Clamp(limit, 1, Paging.MaxLimit), Math.Max(after, 0), cancellationToken),
             cancellationToken);
 
     [Authorize(Policy = WorkmanPolicies.Orchestrator)]
@@ -360,7 +368,7 @@ public sealed class WorkReadTools(
         => new() { Content = [new TextContentBlock { Text = body }] };
 
     /// <summary>mcp-fit/2 — the most hits one work_search returns; past it the result says more exist.</summary>
-    public const int SearchCap = 200;
+    public const int SearchCap = Paging.MaxLimit;
 
     private static int Clamp(int value, int low, int high) => Math.Clamp(value, low, high);
 

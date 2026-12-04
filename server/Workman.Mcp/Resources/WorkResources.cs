@@ -96,7 +96,7 @@ public sealed class WorkResources(BoardReader reader, RequestTenant tenant, Call
         MimeType = "text/markdown")]
     [Description("The active run's attention block, uncapped: every line, ranked, each with its call.")]
     public Task<string> AttentionAsync(CancellationToken cancellationToken)
-        => AttentionOfAsync(null, cancellationToken);
+        => AttentionOfAsync(null, cancellationToken: cancellationToken);
 
     /// <summary>The route a capped attention block prints for the lines it cut (doc 06 §5).</summary>
     [Authorize(Policy = WorkmanPolicies.Worker)]
@@ -108,10 +108,16 @@ public sealed class WorkResources(BoardReader reader, RequestTenant tenant, Call
     [Description("One scope's attention block, uncapped. Reachable with the exact URI a capped block printed.")]
     public async Task<string> AttentionScopeAsync(
         [Description("The scope's ref, exactly as the capped block printed it.")] string scope,
-        CancellationToken cancellationToken)
-        => await AttentionOfAsync(scope, cancellationToken);
+        [Description("Lines per page. Default 200, at most 200.")] int? limit = null,
+        [Description("Lines to skip: the More line's cursor.")] int? after = null,
+        CancellationToken cancellationToken = default)
+        => await AttentionOfAsync(scope, limit, after, cancellationToken);
 
-    private async Task<string> AttentionOfAsync(string? scope, CancellationToken cancellationToken)
+    private async Task<string> AttentionOfAsync(
+        string? scope,
+        int? limit = null,
+        int? after = null,
+        CancellationToken cancellationToken = default)
     {
         var resolved = await reader.ResolveDefaultAsync(tenant.Id, scope, caller.Actor.SessionId, cancellationToken);
         if (resolved is not ScopeResult.Found found)
@@ -120,7 +126,11 @@ public sealed class WorkResources(BoardReader reader, RequestTenant tenant, Call
         }
 
         var lines = await reader.AttentionAsync(found, cancellationToken);
-        return Attention.Full(((ScopedAttention)lines).Scope, lines);
+        return Attention.Full(
+            ((ScopedAttention)lines).Scope,
+            lines,
+            Math.Clamp(limit ?? Paging.MaxLimit, 1, Paging.MaxLimit),
+            Math.Max(after ?? 0, 0));
     }
 
     private Task<ScopeResult> DefaultAsync(CancellationToken cancellationToken)

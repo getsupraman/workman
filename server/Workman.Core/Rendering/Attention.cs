@@ -104,13 +104,45 @@ public static class Attention
         return $"--- attention ({ranked.Count} of {all.Count}) ---\n{string.Join("\n", body)}";
     }
 
-    /// <summary>Every line, ranked and uncapped — what <c>work://attention/&lt;scope&gt;</c> serves.</summary>
+    /// <summary>Every line, ranked — what <c>work://attention/&lt;scope&gt;</c> serves.</summary>
     public static string Full(string scope, IEnumerable<AttentionLine> lines)
+        => Full(scope, lines, Paging.MaxLimit, 0);
+
+    /// <summary>
+    /// One page of every line, ranked: <paramref name="after"/> skipped, at most <paramref name="limit"/>. A first
+    /// page holding every line prints as it always did; any other prints its range of the total and ends with the
+    /// exact URI of the next page (doc 16 §5).
+    /// </summary>
+    public static string Full(string scope, IEnumerable<AttentionLine> lines, int limit, int after)
     {
         var ranked = lines.OrderBy(l => l.Rank).ToList();
-        return ranked.Count == 0
-            ? $"ATTENTION  nothing needs attention under {scope}."
-            : $"--- attention ({ranked.Count}) under {scope} ---\n{string.Join("\n", ranked.Select(Line))}";
+        if (ranked.Count == 0)
+        {
+            return $"ATTENTION  nothing needs attention under {scope}.";
+        }
+
+        var start = Math.Min(after, ranked.Count);
+        var page = ranked.Skip(start).Take(limit).ToList();
+        var end = start + page.Count;
+        if (page.Count == ranked.Count)
+        {
+            return $"--- attention ({ranked.Count}) under {scope} ---\n{string.Join("\n", page.Select(Line))}";
+        }
+
+        if (page.Count == 0)
+        {
+            return $"--- attention ({ranked.Count}) under {scope} ---\n"
+                 + $"none after row {start} — read {WorkUris.AttentionPage(scope, limit, 0)} for the first page";
+        }
+
+        var body = page.Select(Line).ToList();
+        if (end < ranked.Count)
+        {
+            body.AddRange(Paging.More(
+                string.Empty, $"read {WorkUris.AttentionPage(scope, limit, end)} with ReadMcpResourceTool", end));
+        }
+
+        return $"--- attention ({Paging.Rows(start, end, ranked.Count)}) under {scope} ---\n{string.Join("\n", body)}";
     }
 
     /// <summary>Appends the block to a result, or leaves the result alone when there is nothing to say.</summary>

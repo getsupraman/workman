@@ -194,7 +194,8 @@ public sealed class SelfNamingTests(PostgresFixture fixture)
         var measured = new List<string>();
         foreach (var (token, budget) in new[]
                  {
-                     (await server.OAuthTokenAsync(Ct), 7296),
+                     // 7296 before ops-feedback/5 added work_agenda limit and after and work_search after.
+                     (await server.OAuthTokenAsync(Ct), 7332),
                  })
         {
             await using var withKey = await server.ConnectAsync(token, Ct, Client(Key()));

@@ -34,9 +34,27 @@ public static class WorkUris
     /// <summary>The attention block of the busiest run, uncapped; the template names a scope.</summary>
     public const string Attention = "work://attention";
 
-    public const string AttentionTemplate = "work://attention/{+scope}";
+    /// <summary><c>{?limit,after}</c>: the page of doc 16 §5, printed whole by the page before it.</summary>
+    public const string AttentionTemplate = "work://attention/{+scope}{?limit,after}";
 
     public static string AttentionFor(string? scope) => scope is null ? Attention : $"{Attention}/{Escape(scope)}";
+
+    /// <summary>One page of a scope's attention lines; the default page size is left out of the URI.</summary>
+    public static string AttentionPage(string scope, int limit, int after)
+    {
+        var query = new List<string>();
+        if (limit != Paging.MaxLimit)
+        {
+            query.Add($"limit={limit}");
+        }
+
+        if (after > 0)
+        {
+            query.Add($"after={after}");
+        }
+
+        return query.Count == 0 ? AttentionFor(scope) : $"{AttentionFor(scope)}?{string.Join('&', query)}";
+    }
 
     public static string Item(string reference) => $"work://item/{Escape(reference)}";
 

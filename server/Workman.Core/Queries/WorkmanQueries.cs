@@ -337,10 +337,25 @@ public sealed class WorkmanQueries(NpgsqlDataSource dataSource)
     /// it came from. Workspace-wide rows (no scope item) are left out of a scoped search.
     /// </para>
     /// </summary>
+    public Task<IReadOnlyList<SearchHit>> SearchAsync(
+        Guid workspaceId,
+        string query,
+        int limit,
+        Guid? scopeItemId,
+        bool itemsOnly,
+        CancellationToken cancellationToken = default)
+        => SearchAsync(workspaceId, query, limit, 0, scopeItemId, itemsOnly, cancellationToken);
+
+    /// <summary>
+    /// One page of the search: <paramref name="offset"/> hits skipped, each hit carrying the count of every match
+    /// (<see cref="SearchHit.Total"/>, doc 16 §5). <c>"Id"</c> breaks a tie of rank and ref, so consecutive pages
+    /// neither repeat nor skip a hit.
+    /// </summary>
     public async Task<IReadOnlyList<SearchHit>> SearchAsync(
         Guid workspaceId,
         string query,
         int limit,
+        int offset,
         Guid? scopeItemId,
         bool itemsOnly,
         CancellationToken cancellationToken = default)
@@ -357,8 +372,10 @@ public sealed class WorkmanQueries(NpgsqlDataSource dataSource)
              WITH q AS (SELECT websearch_to_tsquery('english', @query) AS tsq)
              SELECT h."Source", h."Id", h."Ref", h."Title",
                     ts_headline('english', h.text, q.tsq, 'MaxFragments=1,MaxWords=18,MinWords=5') AS "Snippet",
-                    h."Rank", h."Tag", h."ScopeId", h."ScopeRef"
+                    h."Rank", h."Tag", h."ScopeId", h."ScopeRef", h."Total"
              FROM (
+              SELECT u.*, count(*) OVER () AS "Total"
+              FROM (
                SELECT 'item'   AS "Source",
                       i.id     AS "Id",
                       i.ref    AS "Ref",
@@ -422,15 +439,16 @@ public sealed class WorkmanQueries(NpgsqlDataSource dataSource)
                LEFT   JOIN item sc ON sc.id = coalesce(n.to_item_id, n.from_item_id)
                WHERE  NOT @itemsOnly AND n.workspace_id = @workspace AND to_tsvector('english', n.body) @@ q.tsq
                  AND  {string.Format(inScope, "coalesce(n.to_item_id, n.from_item_id)")}
-               ORDER BY "Rank" DESC, "Ref"
-               LIMIT @limit
+              ) u
+              ORDER BY u."Rank" DESC, u."Ref", u."Id"
+              LIMIT @limit OFFSET @offset
              ) h, q
-             ORDER BY h."Rank" DESC, h."Ref";
+             ORDER BY h."Rank" DESC, h."Ref", h."Id";
              """;
 
         return await QueryAsync<SearchHit>(
             sql,
-            new { workspace = workspaceId, query, limit, scope = scopeItemId, itemsOnly },
+            new { workspace = workspaceId, query, limit, offset, scope = scopeItemId, itemsOnly },
             cancellationToken);
     }
 

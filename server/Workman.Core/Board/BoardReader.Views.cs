@@ -516,19 +516,56 @@ public sealed partial class BoardReader
         CancellationToken cancellationToken = default)
         => await SearchAsync(workspaceId, query, limit, scope, history: true, cancellationToken);
 
-    public async Task<string> SearchAsync(
+    public Task<string> SearchAsync(
         Guid workspaceId,
         string query,
         int limit,
         ScopeResult.Found? scope,
         bool history,
         CancellationToken cancellationToken = default)
+        => SearchAsync(workspaceId, query, limit, 0, scope, history, cancellationToken);
+
+    /// <summary>work_search's page when the caller names none; a More line names any other.</summary>
+    public const int SearchDefaultLimit = 10;
+
+    /// <summary>
+    /// One page of hits, <paramref name="after"/> skipped. A first page holding every hit prints as it always did;
+    /// any other prints its range of the total and ends with the call for the next page (doc 16 §5).
+    /// </summary>
+    public async Task<string> SearchAsync(
+        Guid workspaceId,
+        string query,
+        int limit,
+        int after,
+        ScopeResult.Found? scope,
+        bool history,
+        CancellationToken cancellationToken = default)
     {
-        // One hit past the limit is read only to know whether the result was cut (mcp-fit/2).
-        var read = await queries.SearchAsync(workspaceId, query, limit + 1, scope?.Item.Id, false, cancellationToken);
-        var more = read.Count > limit;
-        var hits = more ? read.Take(limit).ToList() : read;
-        var under = scope is null ? string.Empty : $" under {await CallableAsync(scope.Item, cancellationToken)}";
+        var hits = await queries.SearchAsync(workspaceId, query, limit, after, scope?.Item.Id, false, cancellationToken);
+        var at = scope is null ? null : await CallableAsync(scope.Item, cancellationToken);
+        var under = at is null ? string.Empty : $" under {at}";
+        var total = hits.Count > 0
+            ? (int)hits[0].Total
+            : after > 0
+                ? (int)((await queries.SearchAsync(workspaceId, query, 1, 0, scope?.Item.Id, false, cancellationToken))
+                    .FirstOrDefault()?.Total ?? 0)
+                : 0;
+        var end = after + hits.Count;
+        var more = end < total;
+
+        string Call(int from)
+            => $"work_search(q:\"{Glyph.Flat(query).Replace("\"", "\\\"", StringComparison.Ordinal)}\""
+               + (limit != SearchDefaultLimit ? $", limit:{limit}" : string.Empty)
+               + (at is null ? string.Empty : $", scope:\"{at}\"")
+               + (from > 0 ? $", after:{from}" : string.Empty)
+               + ")";
+
+        if (hits.Count == 0 && total > 0)
+        {
+            return $"SEARCH \"{Glyph.Flat(query)}\"{under} — {total} hits; none after row {after}.\n"
+                 + $"      {Call(0)} for the first page.";
+        }
+
         if (hits.Count == 0)
         {
             return $"SEARCH \"{Glyph.Flat(query)}\"{under} — no hits.\n"
@@ -539,7 +576,9 @@ public sealed partial class BoardReader
 
         var lines = new List<string>
         {
-            $"SEARCH \"{Glyph.Flat(query)}\"{under} — {hits.Count} hits" + (more ? ", more hits exist" : string.Empty),
+            $"SEARCH \"{Glyph.Flat(query)}\"{under} — {hits.Count} hits"
+            + (more ? ", more hits exist" : string.Empty)
+            + (more || after > 0 ? $" ({Paging.Rows(after, end, total)})" : string.Empty),
             string.Empty,
         };
         string? first = null;
@@ -591,12 +630,13 @@ public sealed partial class BoardReader
         }
 
         lines.Add(string.Empty);
+        lines.Add(first is null ? "Next: nothing to open — each note is printed whole above." : $"Next: {first} on a hit.");
         if (more)
         {
-            lines.Add($"More hits exist past these {hits.Count}: raise limit (at most 200), add words, or give a scope.");
+            lines.Add($"More hits exist past these {hits.Count} of {total}: page on, or add words or a scope to narrow.");
+            lines.AddRange(Paging.More(string.Empty, Call(end), end));
         }
 
-        lines.Add(first is null ? "Next: nothing to open — each note is printed whole above." : $"Next: {first} on a hit.");
         return string.Join("\n", lines);
     }
 
@@ -621,6 +661,9 @@ public sealed partial class BoardReader
         lines.Insert(0, $"THREADS  {rows} unclosed under {scope.Item.Ref}");
         return string.Join("\n", lines);
     }
+
+    /// <summary>work_threads' rows per page when the caller names none; a More line names any other.</summary>
+    public const int ThreadsDefaultLimit = 100;
 
     /// <summary>mcp-fit/2 — what one <c>work_threads</c> page may print, header and footer aside.</summary>
     public const int ThreadsPageBudget = 16_000;
@@ -653,6 +696,7 @@ public sealed partial class BoardReader
         string Call(string? kinds, int? from)
             => $"work_threads(scope:\"{at}\""
                + (kinds is null ? string.Empty : $", include:\"{kinds}\"")
+               + (from is { } && limit != ThreadsDefaultLimit ? $", limit:{limit}" : string.Empty)
                + (from is { } f ? $", after:{f}" : string.Empty)
                + ")";
 
@@ -696,7 +740,7 @@ public sealed partial class BoardReader
         var end = start + page.Count;
         var lines = new List<string>
         {
-            $"THREADS  rows {start + 1}–{end} of {all.Count} unclosed under {scope.Item.Ref}"
+            $"THREADS  {Paging.Rows(start, end, all.Count)} unclosed under {scope.Item.Ref}"
             + (included is null ? string.Empty : $" ({included})"),
             string.Empty,
         };
@@ -704,7 +748,7 @@ public sealed partial class BoardReader
         if (end < all.Count)
         {
             lines.Add(string.Empty);
-            lines.Add($"More: {Call(included, end)} for rows {end + 1} on.");
+            lines.AddRange(Paging.More(string.Empty, Call(included, end), end));
         }
 
         return string.Join("\n", lines);
