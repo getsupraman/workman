@@ -7,7 +7,7 @@
     "build": "vite build",
     "serve": "vite preview",
     "ts": "tsc --project tsconfig.json --noEmit",
-    "verify": "node verify/state-cases.mjs",
+    "verify": "node verify/state-cases.mjs && node verify/basis-cases.mjs",
     "verify:board": "node verify/board-numbers.mjs",
     "verify:links": "node verify/links.mjs"
   },

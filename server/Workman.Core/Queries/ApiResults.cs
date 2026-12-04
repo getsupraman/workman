@@ -125,7 +125,9 @@ public sealed record BoardRow(
     int RollupDone,
     string? VerificationConfirmedBy,
     bool Confirmed,
-    bool VerifyManual);
+    bool VerifyManual,
+    string? VerificationBasis,
+    string? Deviation);
 
 public sealed record ItemDetailRow(
     string? Intent,
@@ -167,7 +169,10 @@ public sealed record VerificationDetail(
     string? RedCheck,
     DateTimeOffset At,
     string? ConfirmedBy,
-    string? Quote);
+    string? Quote,
+    EvidenceBasis Basis,
+    string? Reason,
+    string? InheritedFrom);
 
 public sealed record ArtifactRow(string Kind, string Value, DateTimeOffset At);
 

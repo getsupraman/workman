@@ -5,7 +5,16 @@ namespace Workman.Api.App;
 /// Not a chart: a count that should be zero and usually is not. Part of v1's overview (doc 10).
 /// </summary>
 /// <param name="Confirmed">Closed on a person's confirmation (mcp-fit/4): in neither of the other counts.</param>
-public sealed record HonestyView(int DoneUnverified, int Forced, int Ungated, int FollowupsOpen, int Confirmed = 0);
+/// <param name="Substitute">Closed on a substitute check, not its verify_cmd (doc 16 §3): never a planned pass.</param>
+/// <param name="Inherited">Closed on another item's verification (doc 16 §3): never a planned pass.</param>
+public sealed record HonestyView(
+    int DoneUnverified,
+    int Forced,
+    int Ungated,
+    int FollowupsOpen,
+    int Confirmed = 0,
+    int Substitute = 0,
+    int Inherited = 0);
 
 public sealed record SessionRequest(string? Username, string? Password);
 

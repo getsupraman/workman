@@ -680,6 +680,14 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
                  n.id DESC
         """;
 
+    /// <summary>The qualified ref an inherited verification names as its source (doc 16 §3); NULL on every other row.</summary>
+    internal const string InheritedFromSql =
+        """
+        (SELECT CASE WHEN ss.ref IS NULL THEN si.ref ELSE ss.ref || '/' || si.ref END
+         FROM   item si LEFT JOIN item ss ON ss.id = si.ref_scope_id AND ss.id <> si.id
+         WHERE  si.id = v.inherited_from)
+        """;
+
     public async Task<VerificationRow?> LastVerificationAsync(
         Guid scopeItemId,
         CancellationToken cancellationToken = default)
@@ -694,7 +702,10 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
                     v.run_by      AS "RunBy",
                     v.at          AS "At",
                     v.confirmed_by AS "ConfirmedBy",
-                    v.quote       AS "Quote"
+                    v.quote       AS "Quote",
+                    v.basis       AS "Basis",
+                    v.reason      AS "Reason",
+                    {InheritedFromSql} AS "InheritedFrom"
              FROM   verification v
              JOIN   item i ON i.id = v.item_id
              WHERE  {InScope}
@@ -710,7 +721,7 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
         CancellationToken cancellationToken = default)
     {
         const string sql =
-            """
+            $"""
             SELECT i.id          AS "ItemId",
                    i.ref         AS "ItemRef",
                    v.command     AS "Command",
@@ -719,7 +730,10 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
                    v.run_by      AS "RunBy",
                    v.at          AS "At",
                    v.confirmed_by AS "ConfirmedBy",
-                   v.quote       AS "Quote"
+                   v.quote       AS "Quote",
+                   v.basis       AS "Basis",
+                   v.reason      AS "Reason",
+                   {InheritedFromSql} AS "InheritedFrom"
             FROM   verification v
             JOIN   item i ON i.id = v.item_id
             WHERE  v.item_id = ANY(@ids)
@@ -783,6 +797,8 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
                    i.verify_cmd                 AS "VerifyCmd",
                    i.verify_manual              AS "VerifyManual",
                    coalesce(v.confirmed, 0)::int AS "Confirmations",
+                   coalesce(v.substituted, 0)::int AS "Substitutes",
+                   coalesce(v.inherited, 0)::int AS "Inherits",
                    u.holder                     AS "LastHolder",
                    u.lapsed_at                  AS "LapsedAt"
             FROM   item i
@@ -794,8 +810,13 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
                      FROM   item_criterion ic WHERE ic.item_id = i.id) c ON true
             LEFT   JOIN LATERAL (
                      SELECT count(*) FILTER (WHERE vv.passed AND vv.confirmed_by IS NULL) AS passed,
-                            count(*) FILTER (WHERE vv.passed AND vv.run_by = 'orchestrator') AS orch,
-                            count(*) FILTER (WHERE vv.passed AND vv.confirmed_by IS NOT NULL) AS confirmed
+                            count(*) FILTER (WHERE vv.passed AND vv.run_by = 'orchestrator'
+                                                   AND vv.basis = 'planned') AS orch,
+                            count(*) FILTER (WHERE vv.passed AND vv.confirmed_by IS NOT NULL) AS confirmed,
+                            count(*) FILTER (WHERE vv.passed AND vv.run_by = 'orchestrator'
+                                                   AND vv.basis = 'substitute') AS substituted,
+                            count(*) FILTER (WHERE vv.passed AND vv.run_by = 'orchestrator'
+                                                   AND vv.basis = 'inherited') AS inherited
                      FROM   verification vv WHERE vv.item_id = i.id) v ON true
             LEFT   JOIN LATERAL (
                      SELECT aa.value FROM artifact aa
@@ -1121,6 +1142,54 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
              """;
 
         return await ScopedAsync<UnverifiedRow>(sql, new { scopes = Scoped.Ids(scopeItemIds) }, cancellationToken);
+    }
+
+    /// <summary>
+    /// doc 16 §3 — done on a substitute or an inherited verification and on no planned one: what it stood on instead,
+    /// the latest such row. Never a planned pass, never <see cref="DoneUnverifiedAsync(Guid, CancellationToken)"/>'s and
+    /// never <see cref="DoneConfirmedAsync(Guid, CancellationToken)"/>'s. A deferral is left out, as there.
+    /// </summary>
+    public async Task<IReadOnlyList<DeviatedRow>> DoneDeviatedAsync(
+        Guid scopeItemId,
+        CancellationToken cancellationToken = default)
+        => [.. (await DoneDeviatedAsync([scopeItemId], cancellationToken))[scopeItemId]];
+
+    /// <summary><see cref="DoneDeviatedAsync(Guid, CancellationToken)"/> for many scopes in one command.</summary>
+    public async Task<ILookup<Guid, DeviatedRow>> DoneDeviatedAsync(
+        IReadOnlyCollection<Guid> scopeItemIds,
+        CancellationToken cancellationToken = default)
+    {
+        const string sql =
+            $"""
+             SELECT i.ref AS "Ref",
+                    CASE WHEN s.ref IS NULL THEN i.ref ELSE s.ref || '/' || i.ref END
+                         AS "QualifiedRef",
+                    i.id        AS "Id",
+                    i.closed_at AS "ClosedAt",
+                    d.basis     AS "Basis",
+                    d.command   AS "Command",
+                    d.reason    AS "Reason",
+                    d.inherited AS "InheritedFrom",
+                    {Scoped.Column}
+             FROM   item i
+             {Scoped.JoinItem}
+             JOIN   item_kind k ON k.key = i.kind
+             LEFT   JOIN item s ON s.id = i.ref_scope_id AND s.id <> i.id
+             JOIN   LATERAL (
+                      SELECT v.basis, v.command, v.reason, {InheritedFromSql} AS inherited FROM verification v
+                      WHERE  v.item_id = i.id AND v.passed AND v.run_by = 'orchestrator'
+                        AND  v.basis IN ('substitute', 'inherited')
+                      ORDER  BY v.at DESC, v.id DESC LIMIT 1) d ON true
+             WHERE  i.status = 'done'
+               AND  i.resolution <> 'obsolete'
+               AND  k.requires_verify
+               AND  NOT EXISTS (SELECT 1 FROM verification p
+                                WHERE p.item_id = i.id AND p.passed AND p.run_by = 'orchestrator'
+                                  AND p.basis = 'planned')
+             ORDER  BY i.closed_at DESC NULLS LAST, i.ref;
+             """;
+
+        return await ScopedAsync<DeviatedRow>(sql, new { scopes = Scoped.Ids(scopeItemIds) }, cancellationToken);
     }
 
     /// <summary>

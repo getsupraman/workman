@@ -8,7 +8,7 @@ export const EMPTY_COUNTED = new Set(['phase', 'feature'])
 
 export const CLOSED = new Set(['done', 'cancelled', 'superseded'])
 
-export type StateKey = 'gone' | 'stop' | 'doing' | 'proven' | 'confirmed' | 'claimed' | 'wait' | 'idle'
+export type StateKey = 'gone' | 'stop' | 'doing' | 'proven' | 'deviated' | 'confirmed' | 'claimed' | 'wait' | 'idle'
 
 export type State = { k: StateKey; label: string }
 
@@ -25,11 +25,22 @@ export type StateInput = {
   waitingOn: string[]
   /** Closed on a person's confirmation (C343): its own state, never `proven` and never `claimed`. */
   confirmed?: boolean
+  /** Closed on a substitute check or another item's verification (doc 16 §3): its own state, never `proven`. */
+  deviated?: 'substitute' | 'inherited' | null
 }
 
 /** Independent means someone other than the author ran it: a worker's own run is a claim, a person's word is not a run. */
-export const independent = (v: { passed: boolean; runBy: string; confirmedBy?: string | null } | null | undefined): boolean =>
-  v != null && v.passed && v.runBy !== 'worker' && !v.confirmedBy
+export const independent = (
+  v: { passed: boolean; runBy: string; confirmedBy?: string | null; basis?: string } | null | undefined,
+): boolean => v != null && v.passed && v.runBy !== 'worker' && !v.confirmedBy && (v.basis ?? 'planned') === 'planned'
+
+/** The latest evidence passed on another command or on another item's verification (doc 16 §3), else null. */
+export const deviation = (v: { passed: boolean; basis?: string } | null | undefined): 'substitute' | 'inherited' | null =>
+  v != null && v.passed && (v.basis === 'substitute' || v.basis === 'inherited') ? v.basis : null
+
+/** doc 16 §3 — the one wording of evidence that is not the plan, as on every text surface. */
+export const deviatedText = (v: { basis?: string; command?: string | null; reason?: string | null; inheritedFrom?: string | null }): string =>
+  v.basis === 'inherited' ? `Inherited from ${v.inheritedFrom ?? '?'} — ${v.reason ?? ''}` : `Substitute: ${v.command ?? ''} — ${v.reason ?? ''}`
 
 /** The latest evidence is a person's confirmation. */
 export const confirmation = (v: { passed: boolean; confirmedBy?: string | null } | null | undefined): boolean =>
@@ -52,6 +63,8 @@ export function state(i: StateInput): State {
     if (!LEAF.has(i.kind)) return { k: 'proven', label: 'Done' }
     if (i.kind === 'question' && i.proof === true) return { k: 'proven', label: 'Answered' }
     if (i.proof === true) return { k: 'proven', label: 'Verified' }
+    if (i.deviated === 'substitute') return { k: 'deviated', label: 'Verified by a substitute check' }
+    if (i.deviated === 'inherited') return { k: 'deviated', label: 'Verified by another item' }
     if (i.confirmed === true) return { k: 'confirmed', label: 'Confirmed by a person' }
     if (i.proof === null) return { k: 'claimed', label: 'Done' }
     return { k: 'claimed', label: 'Done, not verified' }
@@ -69,6 +82,7 @@ const rowInput = (row: BoardRow): StateInput => ({
   proof: independent(row.verification),
   waitingOn: row.blockedBy.map((b) => b.qualifiedRef),
   confirmed: confirmation(row.verification),
+  deviated: deviation(row.verification),
 })
 
 export const rowState = (row: BoardRow): State => state(rowInput(row))
@@ -83,6 +97,7 @@ export function pageInput(page: ItemPage): StateInput {
     claimExpired: page.claim?.expired === true,
     proof: independent(latest),
     confirmed: confirmation(latest),
+    deviated: deviation(latest),
     waitingOn: page.links.in
       .filter((l) => l.type === 'blocks' && !CLOSED.has(l.item.status))
       .map((l) => l.item.qualifiedRef),
@@ -116,7 +131,7 @@ const counts = (rows: BoardRow[], i: number): boolean => {
 
 /** The numbers over counted items in order, each with its status and the segment it draws. */
 function tallyOf(counted: { status: string; seg: Seg }[]): Tally {
-  const t: Tally = { gone: 0, stop: 0, doing: 0, proven: 0, confirmed: 0, claimed: 0, wait: 0, idle: 0, total: 0, done: 0, cancelled: 0, leaves: [] }
+  const t: Tally = { gone: 0, stop: 0, doing: 0, proven: 0, deviated: 0, confirmed: 0, claimed: 0, wait: 0, idle: 0, total: 0, done: 0, cancelled: 0, leaves: [] }
 
   for (const { status, seg } of counted) {
     const k = seg.state.k
@@ -127,7 +142,7 @@ function tallyOf(counted: { status: string; seg: Seg }[]): Tally {
     t.leaves.push(seg)
   }
 
-  t.done = t.proven + t.confirmed + t.claimed
+  t.done = t.proven + t.deviated + t.confirmed + t.claimed
   return t
 }
 
@@ -151,6 +166,7 @@ export const barInput = (leaf: BarLeaf): StateInput => ({
   proof: leaf.proof,
   waitingOn: leaf.waitingOn,
   confirmed: leaf.confirmed === true,
+  deviated: leaf.deviation ?? null,
 })
 
 /** `tally()` over a run's `/bars` leaves, which the server already kept to the counted ones, in board order. */
@@ -167,6 +183,7 @@ export function progress(t: Tally): string {
     `${t.done} of ${t.total} done` +
     (t.cancelled ? `, ${t.cancelled} cancelled` : '') +
     (moved ? `, ${moved} moved or superseded` : '') +
+    (t.deviated ? `, ${t.deviated} on a substitute or inherited check` : '') +
     (t.confirmed ? `, ${t.confirmed} confirmed by a person` : '') +
     (t.claimed ? `, ${t.claimed} without independent proof` : '') +
     (t.doing ? `, ${t.doing} in progress` : '') +

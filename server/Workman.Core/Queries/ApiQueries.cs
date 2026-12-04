@@ -409,7 +409,8 @@ public sealed partial class ApiQueries(NpgsqlDataSource dataSource)
         v.at           AS "VerificationAt",
         k.requires_verify AS "RequiresVerify",
         EXISTS (SELECT 1 FROM verification ov
-                WHERE ov.item_id = i.id AND ov.passed AND ov.run_by = 'orchestrator') AS "OrchestratorVerified",
+                WHERE ov.item_id = i.id AND ov.passed AND ov.run_by = 'orchestrator'
+                  AND ov.basis = 'planned')                                            AS "OrchestratorVerified",
         EXISTS (SELECT 1 FROM event fe
                 WHERE fe.item_id = i.id AND fe.kind = 'forced_transition')            AS "Forced",
         EXISTS (SELECT 1 FROM note n
@@ -420,7 +421,12 @@ public sealed partial class ApiQueries(NpgsqlDataSource dataSource)
         v.confirmed_by AS "VerificationConfirmedBy",
         EXISTS (SELECT 1 FROM verification cv
                 WHERE cv.item_id = i.id AND cv.passed AND cv.confirmed_by IS NOT NULL) AS "Confirmed",
-        i.verify_manual AS "VerifyManual"
+        i.verify_manual AS "VerifyManual",
+        v.basis         AS "VerificationBasis",
+        (SELECT dv.basis FROM verification dv
+         WHERE  dv.item_id = i.id AND dv.passed AND dv.run_by = 'orchestrator'
+           AND  dv.basis IN ('substitute', 'inherited')
+         ORDER  BY dv.at DESC, dv.id DESC LIMIT 1)                                   AS "Deviation"
         """;
 
     /// <summary>The joins <see cref="BoardColumns"/> reads, <c>p.path</c> the document path among them.</summary>
@@ -437,7 +443,7 @@ public sealed partial class ApiQueries(NpgsqlDataSource dataSource)
                   WHERE  aa.item_id = i.id AND aa.kind = 'commit'
                   ORDER  BY aa.at DESC LIMIT 1) a ON true
          LEFT   JOIN LATERAL (
-                  SELECT vv.passed, vv.run_by, vv.at, vv.confirmed_by FROM verification vv
+                  SELECT vv.passed, vv.run_by, vv.at, vv.confirmed_by, vv.basis FROM verification vv
                   WHERE  vv.item_id = i.id
                   ORDER  BY vv.at DESC, vv.id DESC LIMIT 1) v ON true
          """;
@@ -506,19 +512,22 @@ public sealed partial class ApiQueries(NpgsqlDataSource dataSource)
         CancellationToken cancellationToken = default)
     {
         const string sql =
-            """
-            SELECT command      AS "Command",
-                   result_line  AS "ResultLine",
-                   passed       AS "Passed",
-                   counts::text AS "Counts",
-                   run_by       AS "RunBy",
-                   session_id   AS "SessionId",
-                   red_check::text AS "RedCheck",
-                   at           AS "At",
-                   confirmed_by AS "ConfirmedBy",
-                   quote        AS "Quote"
-            FROM   verification WHERE item_id = @id
-            ORDER  BY at, id;
+            $"""
+            SELECT v.command      AS "Command",
+                   v.result_line  AS "ResultLine",
+                   v.passed       AS "Passed",
+                   v.counts::text AS "Counts",
+                   v.run_by       AS "RunBy",
+                   v.session_id   AS "SessionId",
+                   v.red_check::text AS "RedCheck",
+                   v.at           AS "At",
+                   v.confirmed_by AS "ConfirmedBy",
+                   v.quote        AS "Quote",
+                   v.basis        AS "Basis",
+                   v.reason       AS "Reason",
+                   {BoardQueries.InheritedFromSql} AS "InheritedFrom"
+            FROM   verification v WHERE v.item_id = @id
+            ORDER  BY v.at, v.id;
             """;
 
         return await ListAsync<VerificationDetail>(sql, new { id = itemId }, cancellationToken);

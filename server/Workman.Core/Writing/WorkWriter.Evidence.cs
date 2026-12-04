@@ -2,6 +2,7 @@ using System.Text.Json;
 using Dapper;
 using Npgsql;
 using Workman.Core.Domain;
+using Workman.Core.Queries;
 using Workman.Core.Rendering;
 
 namespace Workman.Core.Writing;
@@ -38,12 +39,35 @@ public sealed partial class WorkWriter
         string? runBy,
         string? counts,
         string? redCheck,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? basis = null,
+        string? reason = null,
+        string? by = null)
     {
         var (scope, unresolved) = await ResolveAsync(workspaceId, reference, cancellationToken);
         if (scope is null)
         {
             return WriteResult.No(unresolved!);
+        }
+
+        if (BasisRefusal(
+                $"work_verify({scope.Ref})", scope.Ref, actor, basis, confirmationGiven: false, command, resultLine,
+                passedGiven: true, reason, by, bundled: false) is { } misshapen)
+        {
+            return WriteResult.No(misshapen);
+        }
+
+        var kind = ParseBasis(basis) ?? EvidenceBasis.Planned;
+
+        if (kind == EvidenceBasis.Inherited)
+        {
+            return await InheritAsync(workspaceId, scope, actor, by!, reason!, cancellationToken);
+        }
+
+        if (kind == EvidenceBasis.Confirmed)
+        {
+            return await ConfirmAsync(
+                workspaceId, reference, actor, null, null, command, resultLine, passedGiven: false, cancellationToken);
         }
 
         if (string.IsNullOrWhiteSpace(resultLine))
@@ -64,7 +88,7 @@ public sealed partial class WorkWriter
 
         await RecordVerificationAsync(
             connection, transaction, item, actor, runner, command, resultLine, passed, counts, redCheck,
-            cancellationToken);
+            cancellationToken, kind, reason);
 
         await transaction.CommitAsync(cancellationToken);
 
@@ -73,6 +97,12 @@ public sealed partial class WorkWriter
             $"OK  {item.Ref}  verification recorded {(passed ? "✓" : "✗")} by {Pg.Label(runner)}",
             $"    result  {Glyph.Row(resultLine, 88)}",
         };
+
+        if (kind == EvidenceBasis.Substitute)
+        {
+            lines.Add($"    basis   {Deviated.Substitute(command, reason)}");
+            lines.Add("            recorded as a substitute for the planned check; verify_cmd is unchanged");
+        }
 
         if (runner == VerifyRunner.Worker)
         {
@@ -118,12 +148,22 @@ public sealed partial class WorkWriter
         string? command = null,
         string? resultLine = null,
         bool passedGiven = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? basis = null,
+        string? reason = null,
+        string? by = null)
     {
         var (scope, unresolved) = await ResolveAsync(workspaceId, reference, cancellationToken);
         if (scope is null)
         {
             return WriteResult.No(unresolved!);
+        }
+
+        if (BasisRefusal(
+                $"work_verify({scope.Ref})", scope.Ref, actor, basis, confirmationGiven: true, command, resultLine,
+                passedGiven, reason, by, bundled: false) is { } misshapen)
+        {
+            return WriteResult.No(misshapen);
         }
 
         if (ConfirmationShapeRefusal(
@@ -164,6 +204,355 @@ public sealed partial class WorkWriter
         };
 
         return WriteResult.Ok(string.Join("\n", lines));
+    }
+
+    /// <summary>
+    /// doc 16 §3 — an inherited verification: <paramref name="item"/> stands on <c>by</c>'s own passed verification, run
+    /// after <paramref name="item"/> was created. Refused, with nothing written, unless the source holds right now.
+    /// </summary>
+    private async Task<WriteResult> InheritAsync(
+        Guid workspaceId,
+        ScopeRef scope,
+        Actor actor,
+        string by,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        var (source, unresolved) = await ResolveAsync(workspaceId, by, cancellationToken);
+        if (source is null)
+        {
+            return WriteResult.No(unresolved!);
+        }
+
+        await using var tenant = await _connections.TenantAsync(cancellationToken);
+        var (connection, transaction) = tenant;
+
+        var item = await LoadAsync(connection, transaction, scope.Id, cancellationToken);
+
+        if (await InheritanceRefusalAsync(connection, transaction, item, source, "work_verify", cancellationToken) is { } refused)
+        {
+            return WriteResult.No(refused);
+        }
+
+        var shown = source.QualifiedRef ?? source.Ref;
+        await RecordInheritanceAsync(connection, transaction, item, actor, source.Id, shown, reason, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        var lines = new List<string>
+        {
+            $"OK  {item.Ref}  verification recorded ✓ by {Pg.Label(actor.RunnerFor(null))}",
+            $"    basis   {Deviated.Inherited(shown, reason)}",
+            "            recorded as inherited, not as a run of this item's own check; verify_cmd is unchanged",
+            string.Empty,
+            Transitions.IsTerminal(item.Status)
+                ? $"Next: nothing to move — {item.Ref} is already {Transitions.Name(item.Status)}; this is kept with its record."
+                : $"Next: work_status(ref:\"{item.Ref}\", to:\"done\").",
+        };
+
+        return WriteResult.Ok(string.Join("\n", lines));
+    }
+
+    /// <summary>
+    /// What an inheritance asks of its source, the same at write time and in the done guard: the source is done, and has
+    /// a passed verification its own condition 2 accepts — never itself inherited — run after <paramref name="item"/>
+    /// was created, so old evidence cannot close newer work (decision 2026-12-04). Empty when the source holds.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>> InheritanceUnmetAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid itemId,
+        DateTimeOffset itemOpenedAt,
+        string itemRef,
+        Guid sourceId,
+        string sourceRef,
+        CancellationToken cancellationToken)
+    {
+        const string sourceSql =
+            """
+            SELECT status AS "Status", verify_cmd AS "VerifyCmd", verify_manual AS "VerifyManual"
+            FROM   item WHERE id = @id;
+            """;
+
+        const string verificationSql =
+            """
+            SELECT passed AS "Passed", command AS "Command", run_by AS "RunBy", confirmed_by AS "ConfirmedBy",
+                   basis AS "Basis", reason AS "Reason", at AS "At"
+            FROM   verification WHERE item_id = @id ORDER BY at DESC;
+            """;
+
+        if (sourceId == itemId)
+        {
+            return [$"{itemRef} cannot inherit from itself"];
+        }
+
+        var source = await connection.QuerySingleAsync<SourceRow>(new CommandDefinition(
+            sourceSql, new { id = sourceId }, transaction, cancellationToken: cancellationToken));
+
+        var unmet = new List<string>();
+
+        if (source.Status != ItemStatus.Done)
+        {
+            unmet.Add($"{sourceRef} is {Transitions.Name(source.Status)}, not done — only finished work lends its evidence");
+        }
+
+        var confirmable = source.VerifyManual || Blank(source.VerifyCmd);
+        var own = (await connection.QueryAsync<SourceVerificationRow>(new CommandDefinition(
+                verificationSql, new { id = sourceId }, transaction, cancellationToken: cancellationToken)))
+            .Where(v => v.Basis != EvidenceBasis.Inherited
+                        && DoneGuard.Stands(
+                            new VerificationFact(v.Passed, v.Command, v.RunBy, v.ConfirmedBy, v.Basis, v.Reason),
+                            source.VerifyCmd,
+                            confirmable))
+            .ToList();
+
+        if (own.Count == 0)
+        {
+            unmet.Add($"{sourceRef} has no passed verification of its own that its done guard accepts — "
+                      + "an inherited one does not lend itself again");
+        }
+        else if (!own.Exists(v => v.At >= itemOpenedAt))
+        {
+            unmet.Add($"{sourceRef}'s own verification ran {own[0].At:yyyy-MM-dd HH:mm} UTC, before {itemRef} was created "
+                      + $"({itemOpenedAt:yyyy-MM-dd HH:mm} UTC) — old evidence cannot close newer work");
+        }
+
+        return unmet;
+    }
+
+    private async Task<string?> InheritanceRefusalAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        ItemRow item,
+        ScopeRef source,
+        string tool,
+        CancellationToken cancellationToken)
+    {
+        var shown = source.QualifiedRef ?? source.Ref;
+        var unmet = await InheritanceUnmetAsync(
+            connection, transaction, item.Id, item.OpenedAt, item.Ref, source.Id, shown, cancellationToken);
+
+        if (unmet.Count == 0)
+        {
+            return null;
+        }
+
+        var run = $"work_verify(ref:\"{item.Ref}\", command:\"{(Blank(item.VerifyCmd) ? "…" : Glyph.Flat(item.VerifyCmd))}\", "
+                  + "result_line:\"…\") — run this item's own check";
+
+        return Refusal.Blocked(
+            $"{tool}({item.Ref}) inheriting from {shown}, which does not lend its evidence. Nothing was written.",
+            [.. unmet.Select(problem => new Unmet(problem, [run, $"work_verify(ref:\"{shown}\", command:\"…\", result_line:\"…\") "
+                                                             + "— a fresh run on the source, then inherit again"]))]);
+    }
+
+    /// <summary>
+    /// The inherited row: passed, no command, run by the recording orchestrator, the source and the reason — and the
+    /// inherited wording as <c>result_line</c>, so a surface that knows nothing of a basis still prints what it is.
+    /// </summary>
+    private async Task RecordInheritanceAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        ItemRow item,
+        Actor actor,
+        Guid sourceId,
+        string sourceRef,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        const string sql =
+            """
+            INSERT INTO verification
+                (id, workspace_id, item_id, command, result_line, passed, run_by, session_id, basis, reason, inherited_from)
+            VALUES (@id, @workspace, @item, NULL, @result, true, @runBy::verify_runner, @session, 'inherited', @reason,
+                    @source);
+            """;
+
+        var why = Glyph.Flat(reason);
+        var runner = actor.RunnerFor(null);
+        var text = Deviated.Inherited(sourceRef, why);
+
+        await connection.ExecuteAsync(new CommandDefinition(
+            sql,
+            new
+            {
+                id = Guid.CreateVersion7(),
+                workspace = item.WorkspaceId,
+                item = item.Id,
+                result = text,
+                runBy = Pg.Label(runner),
+                session = actor.SessionId,
+                reason = why,
+                source = sourceId,
+            },
+            transaction,
+            cancellationToken: cancellationToken));
+
+        await HeartbeatAsync(
+            connection,
+            transaction,
+            item.Id,
+            actor,
+            await TtlAsync(connection, transaction, item.WorkspaceId, cancellationToken),
+            cancellationToken);
+
+        await EventAsync(
+            connection,
+            transaction,
+            item.WorkspaceId,
+            item.Id,
+            actor,
+            "verified",
+            $"{item.Ref} green by {Pg.Label(runner)}: {text}",
+            new { passed = true, run_by = Pg.Label(runner), basis = "inherited", inherited_from = sourceRef, reason = why },
+            cancellationToken);
+    }
+
+    private sealed record SourceRow(ItemStatus Status, string? VerifyCmd, bool VerifyManual);
+
+    private sealed record SourceVerificationRow(
+        bool Passed,
+        string? Command,
+        VerifyRunner RunBy,
+        string? ConfirmedBy,
+        EvidenceBasis Basis,
+        string? Reason,
+        DateTimeOffset At);
+
+    /// <summary>A basis as written, or null when none was given or it names none of the four.</summary>
+    internal static EvidenceBasis? ParseBasis(string? text) => text?.Trim().ToLowerInvariant() switch
+    {
+        "planned" => EvidenceBasis.Planned,
+        "substitute" => EvidenceBasis.Substitute,
+        "confirmed" => EvidenceBasis.Confirmed,
+        "inherited" => EvidenceBasis.Inherited,
+        _ => null,
+    };
+
+    internal static bool NamesBasis(string? text, EvidenceBasis basis) => ParseBasis(text) == basis;
+
+    /// <summary>
+    /// doc 16 §3 — what each basis carries and who may record it, the same for <c>work_verify</c> and the one-call close.
+    /// No basis is planned, or confirmed when a person is named, as before. Substitute and inherited evidence is an
+    /// orchestrator's or a controller's — never a worker's (C344) — and always says why it stands in for the plan.
+    /// <paramref name="passedGiven"/> is null where the caller cannot tell (work_verify's passed has a default).
+    /// </summary>
+    private static string? BasisRefusal(
+        string call,
+        string reference,
+        Actor actor,
+        string? basis,
+        bool confirmationGiven,
+        string? command,
+        string? resultLine,
+        bool? passedGiven,
+        string? reason,
+        string? by,
+        bool bundled)
+    {
+        var parsed = ParseBasis(basis);
+        var form = bundled ? $"work_status(ref:\"{reference}\", to:\"done\", verify:{{" : $"work_verify(ref:\"{reference}\", ";
+        var close = bundled ? "}, …)" : ")";
+        var substitute = $"{form}basis:\"substitute\", command:\"<what you ran>\", result_line:\"…\", "
+                         + (bundled ? "passed:true, " : string.Empty) + $"reason:\"<why not verify_cmd>\"{close}";
+        var inherited = $"{form}basis:\"inherited\", by:\"<ref>\", reason:\"<why its run covers this>\"{close}";
+
+        if (!Blank(basis) && parsed is null)
+        {
+            return Refusal.Blocked(
+                $"{call} with basis \"{Glyph.Flat(basis)}\". Nothing was written.",
+                "basis takes planned (the default), substitute, confirmed or inherited",
+                substitute,
+                inherited);
+        }
+
+        var kind = parsed ?? (confirmationGiven ? EvidenceBasis.Confirmed : EvidenceBasis.Planned);
+
+        if (confirmationGiven && kind != EvidenceBasis.Confirmed)
+        {
+            return Refusal.Blocked(
+                $"{call} with confirmed_by or quote and basis \"{Pg.Label(kind)}\". Nothing was written.",
+                "confirmed_by and quote are a person's confirmation — basis:\"confirmed\", or no basis",
+                $"{form}confirmed_by:\"<person>\", quote:\"<their words>\"{close}");
+        }
+
+        if (kind is EvidenceBasis.Planned or EvidenceBasis.Confirmed)
+        {
+            var stray = new[] { (!Blank(reason), "reason"), (!Blank(by), "by") }.Where(f => f.Item1).Select(f => f.Item2).ToList();
+            return stray.Count == 0
+                ? null
+                : Refusal.Blocked(
+                    $"{call} with {string.Join(" and ", stray)} on a {Pg.Label(kind)} verification. Nothing was written.",
+                    $"{string.Join(" and ", stray)} belong to evidence that deviates from the plan — say which",
+                    substitute,
+                    inherited);
+        }
+
+        if (actor.Role is not (ActorRole.Orchestrator or ActorRole.Controller))
+        {
+            return Refusal.Blocked(
+                $"{call} — a {Pg.Label(actor.Role)} cannot record {Pg.Label(kind)} evidence. Nothing was written.",
+                $"only an orchestrator or a controller records evidence other than the planned check — a worker runs "
+                + "what it can and hands back what it did instead, and why (C344)",
+                actor.Role == ActorRole.Worker
+                    ? $"work_report(ref:\"{reference}\", status:\"done\", verify:\"<what you ran and what it printed>\", "
+                      + "deviations:\"<why not verify_cmd>\", …) and hand back"
+                    : "ask the orchestrator or controller of this run to record it");
+        }
+
+        var unmet = new List<Unmet>();
+        var example = kind == EvidenceBasis.Substitute ? substitute : inherited;
+
+        if (Blank(reason))
+        {
+            unmet.Add(new Unmet(
+                $"reason is missing — {Pg.Label(kind)} evidence says why it stands in for the planned check", example));
+        }
+
+        if (kind == EvidenceBasis.Substitute)
+        {
+            if (Blank(command))
+            {
+                unmet.Add(new Unmet("command is missing — a substitute names the command that was run instead", example));
+            }
+
+            if (Blank(resultLine))
+            {
+                unmet.Add(new Unmet("result_line is missing — the line the command actually printed", example));
+            }
+
+            if (passedGiven is false)
+            {
+                unmet.Add(new Unmet("passed is missing — say whether the run was green", example));
+            }
+
+            if (!Blank(by))
+            {
+                unmet.Add(new Unmet("by is an inherited verification's source — a substitute is a run of its own", example));
+            }
+        }
+        else
+        {
+            if (Blank(by))
+            {
+                unmet.Add(new Unmet("by is missing — name the done item whose passed verification this inherits", example));
+            }
+
+            var mixed = new[] { (!Blank(command), "command"), (!Blank(resultLine), "result_line"), (passedGiven is true && bundled, "passed") }
+                .Where(f => f.Item1)
+                .Select(f => f.Item2)
+                .ToList();
+
+            if (mixed.Count > 0)
+            {
+                unmet.Add(new Unmet(
+                    $"an inherited verification carries no {string.Join(", ", mixed)} — the source's run is the evidence",
+                    [example, substitute + " if a command was run for this item"]));
+            }
+        }
+
+        return unmet.Count == 0
+            ? null
+            : Refusal.Blocked($"{call} with incomplete {Pg.Label(kind)} evidence. Nothing was written.", unmet);
     }
 
     /// <summary>
@@ -257,8 +646,9 @@ public sealed partial class WorkWriter
         const string sql =
             """
             INSERT INTO verification
-                (id, workspace_id, item_id, command, result_line, passed, run_by, session_id, confirmed_by, quote)
-            VALUES (@id, @workspace, @item, NULL, @quote, true, 'human'::verify_runner, @session, @person, @quote);
+                (id, workspace_id, item_id, command, result_line, passed, run_by, session_id, confirmed_by, quote, basis)
+            VALUES (@id, @workspace, @item, NULL, @quote, true, 'human'::verify_runner, @session, @person, @quote,
+                    'confirmed');
             """;
 
         var person = Glyph.Flat(confirmedBy);
@@ -572,14 +962,17 @@ public sealed partial class WorkWriter
         bool passed,
         string? counts,
         string? redCheck,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        EvidenceBasis basis = EvidenceBasis.Planned,
+        string? reason = null)
     {
         const string sql =
             """
             INSERT INTO verification
-                (id, workspace_id, item_id, command, result_line, passed, counts, run_by, red_check, session_id)
+                (id, workspace_id, item_id, command, result_line, passed, counts, run_by, red_check, session_id,
+                 basis, reason)
             VALUES (@id, @workspace, @item, @command, @result, @passed, @counts::jsonb,
-                    @runBy::verify_runner, @redCheck::jsonb, @session);
+                    @runBy::verify_runner, @redCheck::jsonb, @session, @basis, @reason);
             """;
 
         await connection.ExecuteAsync(new CommandDefinition(
@@ -596,6 +989,8 @@ public sealed partial class WorkWriter
                 counts = Blank(counts) ? null : counts,
                 runBy = Pg.Label(runner),
                 redCheck = Blank(redCheck) ? null : JsonSerializer.Serialize(new { note = redCheck }),
+                basis = Pg.Label(basis),
+                reason = Blank(reason) ? null : Glyph.Flat(reason),
             },
             transaction,
             cancellationToken: cancellationToken));
@@ -615,8 +1010,17 @@ public sealed partial class WorkWriter
             item.Id,
             actor,
             "verified",
-            $"{item.Ref} {(passed ? "green" : "RED")} by {Pg.Label(runner)}: {Glyph.Flat(resultLine)}",
-            new { command, result_line = resultLine, passed, run_by = Pg.Label(runner) },
+            basis == EvidenceBasis.Substitute
+                ? $"{item.Ref} {(passed ? "green" : "RED")} by {Pg.Label(runner)}: {Glyph.Flat(resultLine)} — "
+                  + Deviated.Substitute(command, reason)
+                : $"{item.Ref} {(passed ? "green" : "RED")} by {Pg.Label(runner)}: {Glyph.Flat(resultLine)}",
+            basis == EvidenceBasis.Planned
+                ? new { command, result_line = resultLine, passed, run_by = Pg.Label(runner) }
+                : (object)new
+                {
+                    command, result_line = resultLine, passed, run_by = Pg.Label(runner), basis = Pg.Label(basis),
+                    reason = Glyph.Flat(reason),
+                },
             cancellationToken);
     }
 }

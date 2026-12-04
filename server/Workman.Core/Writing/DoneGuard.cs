@@ -6,7 +6,20 @@ namespace Workman.Core.Writing;
 public sealed record CriterionFact(int Seq, string Text, bool Checked);
 
 /// <param name="ConfirmedBy">A confirmation by a person (mcp-fit/4): a human row carrying the person's name and words.</param>
-public sealed record VerificationFact(bool Passed, string? Command, VerifyRunner RunBy, string? ConfirmedBy = null)
+/// <param name="Basis">What the row observed (doc 16 §3); every row written before it is planned or confirmed.</param>
+/// <param name="Reason">Why a substitute or inherited verification stands in for the planned one.</param>
+/// <param name="SourceHolds">
+/// For an inherited row: its source is done, with a passed verification condition 2 accepts on the source's own terms,
+/// run after this item was created — read when the facts are gathered, so a reopened source no longer lends its pass.
+/// </param>
+public sealed record VerificationFact(
+    bool Passed,
+    string? Command,
+    VerifyRunner RunBy,
+    string? ConfirmedBy = null,
+    EvidenceBasis Basis = EvidenceBasis.Planned,
+    string? Reason = null,
+    bool SourceHolds = false)
 {
     public bool Confirmation => ConfirmedBy is { Length: > 0 };
 }
@@ -172,7 +185,18 @@ public static class DoneGuard
             + "result_line:\"…\", run_by:\"orchestrator\")";
 
         var passed = facts.Verifications.Where(v => v.Passed).ToList();
-        var byOrchestrator = passed.Where(v => v.RunBy == VerifyRunner.Orchestrator).ToList();
+
+        // doc 16 §3: one rule — a passed verification whose basis is allowed for this item. Substitute and inherited
+        // rows are written only by an orchestrator or a controller, so their run_by is checked as a planned one's is.
+        if (passed.Exists(v => Stands(v, facts.VerifyCmd, facts.Confirmable) && v.Basis is not EvidenceBasis.Planned
+                               and not EvidenceBasis.Confirmed))
+        {
+            return;
+        }
+
+        var byOrchestrator = passed
+            .Where(v => v.RunBy == VerifyRunner.Orchestrator && v.Basis == EvidenceBasis.Planned)
+            .ToList();
 
         if (byOrchestrator.Count == 0 && facts.Confirmable && passed.Any(v => v.Confirmation))
         {
@@ -211,6 +235,23 @@ public static class DoneGuard
                 route));
         }
     }
+
+    /// <summary>
+    /// Whether one passed row stands on its own for an item with this <paramref name="verifyCmd"/>: a planned run by the
+    /// orchestrator of that command (or of no recorded command), a substitute run by the orchestrator with its reason, a
+    /// person's confirmation where one is allowed, an inherited row whose source still holds. It is condition 2 for one
+    /// row, and what an inheritance asks of its source's own verification — where an inherited row never qualifies.
+    /// </summary>
+    public static bool Stands(VerificationFact v, string? verifyCmd, bool confirmable) => v.Passed && v.Basis switch
+    {
+        EvidenceBasis.Planned => v.RunBy == VerifyRunner.Orchestrator
+                                 && (verifyCmd is not { Length: > 0 } || v.Command is not { Length: > 0 }
+                                     || Same(v.Command, verifyCmd)),
+        EvidenceBasis.Substitute => v.RunBy == VerifyRunner.Orchestrator && v.Reason is { Length: > 0 },
+        EvidenceBasis.Confirmed => v.Confirmation && confirmable,
+        EvidenceBasis.Inherited => v.RunBy == VerifyRunner.Orchestrator && v.Reason is { Length: > 0 } && v.SourceHolds,
+        _ => false,
+    };
 
     /// <summary>Condition 3 — a phase closed over unfinished tasks.</summary>
     private static void Children(DoneFacts facts, List<Unmet> unmet)

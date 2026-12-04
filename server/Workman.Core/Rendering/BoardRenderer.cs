@@ -14,6 +14,10 @@ public static class Flag
 
     /// <summary>C343 — closed on a person's confirmation: neither verified nor unproven.</summary>
     public const string Confirmed = "confirmed";
+
+    /// <summary>doc 16 §3 — closed on a substitute check or on another item's verification, not on the planned one.</summary>
+    public const string Substitute = "substitute";
+    public const string Inherited = "inherited";
     public const string ReviewRequired = "review-req";
 
     public static string BlockedBy(string reference) => $"← {reference}";

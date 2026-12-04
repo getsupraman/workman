@@ -3,7 +3,7 @@ import { A } from '@solidjs/router'
 import * as api from '../api.ts'
 import type { BoardRow, ItemPage, ItemRef, VerificationRecord } from '../api.ts'
 import { load, workspaceZone } from '../store.ts'
-import { CLOSED, answer, confirmedText, pageInput, refState, rowState, state } from '../state.ts'
+import { CLOSED, answer, confirmedText, deviatedText, deviation, pageInput, refState, rowState, state } from '../state.ts'
 import { ago, cap, claimHolder, clock, day, plural } from '../format.ts'
 import { CheckIcon } from '../icons.tsx'
 import { pathCrumbs } from '../nav.ts'
@@ -385,6 +385,7 @@ function EvidenceTab(props: { page: ItemPage }) {
         <For each={verifications()} fallback={<div class="empty bare">Nothing verified yet.</div>}>
           {(v) => (
             <Show when={!v.confirmedBy} fallback={<ConfirmationCard v={v} />}>
+            <Show when={v.basis !== 'substitute' && v.basis !== 'inherited'} fallback={<DeviationCard v={v} />}>
             <div class="ev">
               <div class="ev-top">
                 <span class={`pill ${v.passed ? 'p-proven' : 'p-stop'}`}>{v.passed ? 'Passed' : 'Failed'}</span>
@@ -405,6 +406,7 @@ function EvidenceTab(props: { page: ItemPage }) {
               </Show>
             </div>
             </Show>
+            </Show>
           )}
         </For>
       </div>
@@ -423,6 +425,30 @@ function ConfirmationCard(props: { v: VerificationRecord }) {
         </span>
       </div>
       <div class="ev-line">{confirmedText(props.v.confirmedBy ?? '', props.v.quote ?? props.v.resultLine)}</div>
+    </div>
+  )
+}
+
+/**
+ * doc 16 §3 — evidence that is not the planned check, in its own card: `Substitute: <command> — <reason>` or
+ * `Inherited from <ref> — <reason>`, as every text surface prints it. Never the green pill: it is not the plan.
+ */
+function DeviationCard(props: { v: VerificationRecord }) {
+  return (
+    <div class="ev ev-deviated">
+      <div class="ev-top">
+        <span class={`pill ${deviation(props.v) ? 'p-deviated' : 'p-stop'}`}>
+          {props.v.basis === 'inherited' ? 'Inherited' : props.v.passed ? 'Substitute, passed' : 'Substitute, failed'}
+        </span>
+        <span>
+          recorded by {props.v.runBy}
+          {props.v.session ? ` (${props.v.session.name})` : ''} · {day(props.v.at)} {clock(props.v.at)}
+        </span>
+      </div>
+      <div class="ev-line">{deviatedText(props.v)}</div>
+      <Show when={props.v.basis === 'substitute'}>
+        <div class="ev-line">{props.v.resultLine}</div>
+      </Show>
     </div>
   )
 }

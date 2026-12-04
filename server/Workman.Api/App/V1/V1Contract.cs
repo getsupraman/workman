@@ -107,7 +107,13 @@ public sealed record CriteriaCountView(int Checked, int Total);
 // due; Slips, the times its due moved later. An item that never carried a date reads null, null, false, 0.
 
 /// <param name="ConfirmedBy">Set when the latest evidence is a person's confirmation, never a passed run (C343).</param>
-public sealed record VerificationSummaryView(bool Passed, string RunBy, DateTimeOffset At, string? ConfirmedBy = null);
+/// <param name="Basis">planned, substitute, confirmed or inherited (doc 16 §3).</param>
+public sealed record VerificationSummaryView(
+    bool Passed,
+    string RunBy,
+    DateTimeOffset At,
+    string? ConfirmedBy = null,
+    string Basis = "planned");
 
 public sealed record BoardRowView(
     ItemRefView Item,
@@ -171,7 +177,8 @@ public sealed record BarLeafView(
     bool ClaimExpired,
     bool Proof,
     IReadOnlyList<string> WaitingOn,
-    bool Confirmed = false);
+    bool Confirmed = false,
+    string? Deviation = null);
 
 public sealed record CriterionView(string Id, string Text, bool Checked, string? Evidence, DateTimeOffset? CheckedAt);
 
@@ -200,7 +207,10 @@ public sealed record VerificationView(
     string? RedCheck,
     DateTimeOffset At,
     string? ConfirmedBy = null,
-    string? Quote = null);
+    string? Quote = null,
+    string Basis = "planned",
+    string? Reason = null,
+    string? InheritedFrom = null);
 
 public sealed record ArtifactView(string Kind, string Value, DateTimeOffset At);
 

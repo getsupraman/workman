@@ -90,7 +90,8 @@ public sealed partial class BoardReader
                     Since(verify.At),
                     verify.Passed,
                     verify.ConfirmedBy,
-                    verify.Quote),
+                    verify.Quote,
+                    verify.Basis == EvidenceBasis.Substitute ? Deviated.Substitute(verify.Command, verify.Reason) : null),
             Next: open.Count > 0
                 ? $"resume run {openLines[0].Ref} — work_brief(scope:\"{openLines[0].Ref}\")"
                 : "start a run under this project — "

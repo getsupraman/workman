@@ -238,23 +238,28 @@ type HonestyCell = { n: number; label: string; bad: boolean }
 export const HONESTY_LABELS = [
   'closed without independent proof',
   'closed on a person\'s confirmation',
+  'closed on a substitute check',
+  'closed on another item\'s verification',
   'forced closures',
   'follow-ups open',
   'tasks open',
 ] as const
 
 /**
- * The five counts beside "Working now". A zero needs no decision, so it gets no hue. A confirmed close is its own
- * count (C343): neither verified nor unproven, so it is never bad and never folded into either neighbour.
+ * The counts beside "Working now". A zero needs no decision, so it gets no hue. A confirmed close is its own
+ * count (C343): neither verified nor unproven, so it is never bad and never folded into either neighbour. So is a close
+ * on a substitute check or on another item's verification (doc 16 §3): one count per basis, never a planned pass.
  */
 export function honestyCells(honesty: Honesty, projects: ProjectOverview[]): HonestyCell[] {
   const open = openTasks(projects)
   return [
     { n: honesty.doneUnverified, label: HONESTY_LABELS[0], bad: honesty.doneUnverified > 0 },
     { n: honesty.confirmed ?? 0, label: HONESTY_LABELS[1], bad: false },
-    { n: honesty.forced, label: HONESTY_LABELS[2], bad: honesty.forced > 0 },
-    { n: honesty.followupsOpen, label: HONESTY_LABELS[3], bad: false },
-    { n: open, label: HONESTY_LABELS[4], bad: false },
+    { n: honesty.substitute ?? 0, label: HONESTY_LABELS[2], bad: false },
+    { n: honesty.inherited ?? 0, label: HONESTY_LABELS[3], bad: false },
+    { n: honesty.forced, label: HONESTY_LABELS[4], bad: honesty.forced > 0 },
+    { n: honesty.followupsOpen, label: HONESTY_LABELS[5], bad: false },
+    { n: open, label: HONESTY_LABELS[6], bad: false },
   ]
 }
 

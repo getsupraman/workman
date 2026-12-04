@@ -53,11 +53,26 @@ public sealed record VerifyArg(
     [property: JsonPropertyName("passed")] bool? Passed = null,
     [property: JsonPropertyName("red_check")] string? RedCheck = null,
     [property: JsonPropertyName("confirmed_by")] string? ConfirmedBy = null,
-    [property: JsonPropertyName("quote")] string? Quote = null)
+    [property: JsonPropertyName("quote")] string? Quote = null,
+    [property: JsonPropertyName("basis")] string? Basis = null,
+    [property: JsonPropertyName("reason")] string? Reason = null,
+    [property: JsonPropertyName("by")] string? By = null)
 {
-    /// <summary>The confirmation form, <c>{confirmed_by, quote}</c>, instead of a command's run (mcp-fit/4).</summary>
+    /// <summary>
+    /// The confirmation form, <c>{confirmed_by, quote}</c> or <c>basis:"confirmed"</c>, instead of a command's run
+    /// (mcp-fit/4).
+    /// </summary>
     [JsonIgnore]
-    public bool Confirmation => !string.IsNullOrWhiteSpace(ConfirmedBy) || !string.IsNullOrWhiteSpace(Quote);
+    public bool Confirmation => !string.IsNullOrWhiteSpace(ConfirmedBy) || !string.IsNullOrWhiteSpace(Quote)
+                                || WorkWriter.NamesBasis(Basis, EvidenceBasis.Confirmed);
+
+    /// <summary>The inherited form, <c>{basis:"inherited", by, reason}</c> (doc 16 §3).</summary>
+    [JsonIgnore]
+    public bool Inheritance => WorkWriter.NamesBasis(Basis, EvidenceBasis.Inherited);
+
+    /// <summary>The substitute form, <c>{basis:"substitute", command, result_line, passed, reason}</c> (doc 16 §3).</summary>
+    [JsonIgnore]
+    public bool Substitution => WorkWriter.NamesBasis(Basis, EvidenceBasis.Substitute);
 }
 
 /// <summary>
@@ -93,7 +108,17 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
         bool RequiresCommit,
         bool RequiresCriteria,
         DateTimeOffset? StartedAt,
-        bool VerifyManual);
+        bool VerifyManual,
+        DateTimeOffset OpenedAt);
+
+    private sealed record VerificationFactRow(
+        bool Passed,
+        string? Command,
+        VerifyRunner RunBy,
+        string? ConfirmedBy,
+        EvidenceBasis Basis,
+        string? Reason,
+        Guid? InheritedFrom);
 
     private sealed record ClaimHolder(
         Guid ItemId,
@@ -203,6 +228,21 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
         var example = $"work_status(ref:\"{reference}\", to:\"done\", verify:{{command:\"<verify_cmd>\", "
                       + "result_line:\"Passed! 187/187\", passed:true}, …)";
 
+        if (args.Verify is { } shaped
+            && BasisRefusal(
+                $"work_status({reference} → done)", reference, actor, shaped.Basis, shaped.Confirmation
+                    && !(string.IsNullOrWhiteSpace(shaped.ConfirmedBy) && string.IsNullOrWhiteSpace(shaped.Quote)),
+                shaped.Command, shaped.ResultLine, shaped.Passed is not null, shaped.Reason, shaped.By, bundled: true)
+                is { } misshapen)
+        {
+            return misshapen;
+        }
+
+        if (args.Verify is { Inheritance: true } or { Substitution: true, Passed: not null })
+        {
+            return null;
+        }
+
         if (args.Verify is { Confirmation: true } confirmation)
         {
             return ConfirmationShapeRefusal(
@@ -247,7 +287,7 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
     /// </summary>
     private static IReadOnlyList<Unmet> BundleUnmet(ItemRow item, StatusArgs args)
     {
-        if (args.Verify is not { } verify || verify.Confirmation)
+        if (args.Verify is not { } verify || verify.Confirmation || verify.Inheritance)
         {
             return [];
         }
@@ -262,7 +302,9 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
             unmet.Add(new Unmet($"the verification in this call did not pass: \"{Glyph.Flat(verify.ResultLine)}\"", route));
         }
 
+        // A substitute says so instead (doc 16 §3): only a planned run must be this item's verify_cmd.
         if (item.VerifyCmd is { Length: > 0 } expected
+            && !verify.Substitution
             && !string.Equals(Glyph.Flat(verify.Command), Glyph.Flat(expected), StringComparison.OrdinalIgnoreCase))
         {
             unmet.Add(new Unmet(
@@ -321,11 +363,29 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
             await RecordConfirmationAsync(
                 connection, transaction, item, actor, confirmation.ConfirmedBy!, confirmation.Quote!, cancellationToken);
         }
+        else if (args.Verify is { Inheritance: true } inheritance)
+        {
+            var (source, unresolved) = await ResolveAsync(item.WorkspaceId, inheritance.By, cancellationToken);
+            if (source is null)
+            {
+                return unresolved;
+            }
+
+            if (await InheritanceRefusalAsync(connection, transaction, item, source, "work_status", cancellationToken) is { } refused)
+            {
+                return refused;
+            }
+
+            await RecordInheritanceAsync(
+                connection, transaction, item, actor, source.Id, source.QualifiedRef ?? source.Ref, inheritance.Reason!,
+                cancellationToken);
+        }
         else if (args.Verify is { } verify)
         {
             await RecordVerificationAsync(
                 connection, transaction, item, actor, actor.RunnerFor(null), verify.Command, verify.ResultLine!,
-                verify.Passed!.Value, null, verify.RedCheck, cancellationToken);
+                verify.Passed!.Value, null, verify.RedCheck, cancellationToken,
+                verify.Substitution ? EvidenceBasis.Substitute : EvidenceBasis.Planned, verify.Reason);
         }
 
         return null;
@@ -483,10 +543,20 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
             lines.Add($"    confirm {Confirmed.Text(confirmation.ConfirmedBy, confirmation.Quote)}");
             lines.Add("            recorded as a person's confirmation, not as a verification");
         }
+        else if (args.Verify is { Inheritance: true } inheritance)
+        {
+            lines.Add($"    verify  ✓ by {Pg.Label(actor.RunnerFor(null))}: {Deviated.Inherited(inheritance.By, inheritance.Reason)}");
+            lines.Add("            recorded as inherited; verify_cmd is unchanged");
+        }
         else if (args.Verify is { } verify)
         {
             lines.Add($"    verify  {(verify.Passed is true ? "✓" : "✗")} by {Pg.Label(actor.RunnerFor(null))}: "
                       + Glyph.Row(verify.ResultLine, 76));
+
+            if (verify.Substitution)
+            {
+                lines.Add($"            {Deviated.Substitute(verify.Command, verify.Reason)}; verify_cmd is unchanged");
+            }
         }
 
         if (args.Criteria is { Length: > 0 } criteria)
@@ -847,7 +917,8 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
                    k.requires_commit   AS "RequiresCommit",
                    k.requires_criteria AS "RequiresCriteria",
                    i.started_at   AS "StartedAt",
-                   i.verify_manual AS "VerifyManual"
+                   i.verify_manual AS "VerifyManual",
+                   i.opened_at    AS "OpenedAt"
             FROM   item i
             JOIN   item_kind k ON k.key = i.kind
             WHERE  i.id = @id
@@ -873,7 +944,8 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
 
         const string verificationSql =
             """
-            SELECT passed AS "Passed", command AS "Command", run_by AS "RunBy", confirmed_by AS "ConfirmedBy"
+            SELECT passed AS "Passed", command AS "Command", run_by AS "RunBy", confirmed_by AS "ConfirmedBy",
+                   basis AS "Basis", reason AS "Reason", inherited_from AS "InheritedFrom"
             FROM   verification WHERE item_id = @id ORDER BY at DESC;
             """;
 
@@ -909,9 +981,19 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
             new CommandDefinition(criteriaSql, parameters, transaction, cancellationToken: cancellationToken)))
             .AsList();
 
-        var verifications = (await connection.QueryAsync<VerificationFact>(
-            new CommandDefinition(verificationSql, parameters, transaction, cancellationToken: cancellationToken)))
-            .AsList();
+        var verifications = new List<VerificationFact>();
+        foreach (var row in await connection.QueryAsync<VerificationFactRow>(
+                     new CommandDefinition(verificationSql, parameters, transaction, cancellationToken: cancellationToken)))
+        {
+            // An inherited row lends nothing once its source stops holding — reopened, or its own pass gone.
+            var holds = row is { Basis: EvidenceBasis.Inherited, Passed: true, InheritedFrom: { } source }
+                        && (await InheritanceUnmetAsync(
+                            connection, transaction, item.Id, item.OpenedAt, item.Ref, source, "source",
+                            cancellationToken)).Count == 0;
+
+            verifications.Add(new VerificationFact(
+                row.Passed, row.Command, row.RunBy, row.ConfirmedBy, row.Basis, row.Reason, holds));
+        }
 
         var children = (await connection.QueryAsync<string>(
             new CommandDefinition(childrenSql, parameters, transaction, cancellationToken: cancellationToken)))

@@ -32,6 +32,21 @@ All notable changes to the Workman server and the `workman` plugin are recorded 
 - **Take-over and resume are journalled.** A claim on an unattended item by another holder is `claim_taken_over`
   (payload `previous_holder`, `lapsed_at`; summary "… taken over from X by Y … (lease lapsed …)"); by the same
   holder it is `claim_resumed`. The journal's `claim` filter includes both.
+- **Typed evidence (doc 16 §3).** Every verification carries a basis: `planned` (the item's own `verify_cmd`, run),
+  `substitute` (another command run instead, with a `reason`), `confirmed` (a person's word, as in 3.3.0) or
+  `inherited` (`by:"<ref>"`: a done item's own passed verification, run after the inheriting item was created, with a
+  `reason`). `work_verify(ref, …, basis, reason, by)` and the one-call `work_status(ref, "done", verify:{…, basis,
+  reason, by})` take the same forms; with no basis both behave exactly as before. Substitute and inherited evidence is
+  an orchestrator's or a controller's only — a worker is refused with its `work_report` route — and always needs its
+  reason. Condition 2 accepts a passed verification whose basis is allowed for the item: planned and confirmed keep
+  their 3.3.0 rules, the one-call close still refuses a planned run of another command, and an inherited row stands
+  only while its source is done with a pass of its own. `verify_cmd` is never rewritten. Each is shown as what it
+  is — `Substitute: <command> — <reason>`, `Inherited from <ref> — <reason>` — in `work_get`, the brief, `work_history`,
+  `/api/v1` and the dashboard's evidence tab; `work_audit` lists `done-substitute` and `done-inherited`; board flags
+  `substitute` / `inherited`; the honesty strip gains `substitute` and `inherited` counts; and neither is ever
+  counted as a planned pass (`/bars` `proof` false, `deviation` set). Migration `20261204090000_TypedEvidence`,
+  additive: `verification.basis` (default `planned`), `reason`, `inherited_from`, their check constraints, and a
+  backfill (a row with `confirmed_by` is `confirmed`, every other `planned`).
 
 ## [3.3.0] — 2026-11-21
 

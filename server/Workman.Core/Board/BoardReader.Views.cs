@@ -883,6 +883,25 @@ public sealed partial class BoardReader
                 + "checked by a run; otherwise it stands on their word, on the record"));
         }
 
+        // doc 16 §3: one section per basis that is not the plan — each stood on something, and says what.
+        foreach (var deviated in await board.DoneDeviatedAsync(scope.Item.Id, cancellationToken))
+        {
+            var shown = ShownRef(deviated.Ref, deviated.QualifiedRef, homeRef);
+            rows.Add(deviated.Basis == EvidenceBasis.Inherited
+                ? new AuditRow(
+                    "done-inherited",
+                    shown,
+                    $"closed on another item's verification, not its own — {Deviated.Inherited(deviated.InheritedFrom, deviated.Reason)}",
+                    $"work_verify(ref:\"{shown}\", command:\"…\", result_line:\"…\", run_by:\"orchestrator\") to run its own "
+                    + "check; otherwise it stands on the source's run, on the record")
+                : new AuditRow(
+                    "done-substitute",
+                    shown,
+                    $"closed on a substitute check, not its verify_cmd — {Deviated.Substitute(deviated.Command, deviated.Reason)}",
+                    $"work_verify(ref:\"{shown}\", result_line:\"…\", run_by:\"orchestrator\") to run the planned check; "
+                    + "otherwise it stands on the substitute, on the record"));
+        }
+
         foreach (var dep in await queries.UnclosedDependenciesAsync(scope.Item.Id, cancellationToken))
         {
             var (waiting, on) = await DependencyRefsAsync(scope, dep, cancellationToken, runQualified: true);
@@ -1060,10 +1079,19 @@ public sealed partial class BoardReader
     /// One verification row as every text view prints it: a confirmation by a person in its own words (C343), never
     /// as a pass or under a runner's name; a run as its mark, the line it printed and who ran it.
     /// </summary>
-    internal static string EvidenceText(VerificationRow verification)
-        => verification.ConfirmedBy is { Length: > 0 }
-            ? Confirmed.Text(verification.ConfirmedBy, verification.Quote)
-            : $"{(verification.Passed ? "✓" : "✗")} {verification.ResultLine} by {verification.RunBy.ToString().ToLowerInvariant()}";
+    internal static string EvidenceText(VerificationRow verification) => verification switch
+    {
+        { ConfirmedBy.Length: > 0 } => Confirmed.Text(verification.ConfirmedBy, verification.Quote),
+
+        // doc 16 §3: evidence other than the plan says what it is, never dressed as a run of verify_cmd.
+        { Basis: EvidenceBasis.Inherited } =>
+            $"✓ {Deviated.Inherited(verification.InheritedFrom, verification.Reason)} "
+            + $"(recorded by {verification.RunBy.ToString().ToLowerInvariant()})",
+        { Basis: EvidenceBasis.Substitute } =>
+            $"{(verification.Passed ? "✓" : "✗")} {Deviated.Substitute(verification.Command, verification.Reason)}: "
+            + $"{verification.ResultLine} by {verification.RunBy.ToString().ToLowerInvariant()}",
+        _ => $"{(verification.Passed ? "✓" : "✗")} {verification.ResultLine} by {verification.RunBy.ToString().ToLowerInvariant()}",
+    };
 
     private static string EvidenceOf(ItemFacts? facts) => facts switch
     {
@@ -1168,7 +1196,17 @@ public sealed partial class BoardReader
             flags.Add(Flag.BlockedBy(string.Join(" ", blockers.Take(2))));
         }
 
-        if (facts is { RequiresVerify: true, OrchestratorVerifications: 0, Moved: false, Confirmations: > 0 }
+        if (facts is { RequiresVerify: true, OrchestratorVerifications: 0, Moved: false, Substitutes: > 0 }
+            && status is ItemStatus.Done or ItemStatus.Review)
+        {
+            flags.Add(Flag.Substitute);
+        }
+        else if (facts is { RequiresVerify: true, OrchestratorVerifications: 0, Moved: false, Inherits: > 0 }
+            && status is ItemStatus.Done or ItemStatus.Review)
+        {
+            flags.Add(Flag.Inherited);
+        }
+        else if (facts is { RequiresVerify: true, OrchestratorVerifications: 0, Moved: false, Confirmations: > 0 }
             && status is ItemStatus.Done or ItemStatus.Review)
         {
             flags.Add(Flag.Confirmed);

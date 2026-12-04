@@ -96,3 +96,15 @@ public enum VerifyRunner
     Ci,
     Human,
 }
+
+/// <summary>
+/// What a verification observed (doc 16 §3): the item's own <c>verify_cmd</c>, another command run instead, a person's
+/// word, or another item's passed verification. Stored as text in <c>verification.basis</c>.
+/// </summary>
+public enum EvidenceBasis
+{
+    Planned,
+    Substitute,
+    Confirmed,
+    Inherited,
+}

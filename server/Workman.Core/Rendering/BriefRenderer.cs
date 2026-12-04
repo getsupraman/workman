@@ -21,7 +21,8 @@ public sealed record VerifyLine(
     TimeSpan Ago,
     bool Passed,
     string? ConfirmedBy = null,
-    string? Quote = null);
+    string? Quote = null,
+    string? Deviation = null);
 
 /// <summary>One dated row of the brief's DATES block: overdue, or due within the window.</summary>
 public sealed record DateLine(string Ref, string Title, string Due, int DaysLeft, bool Overdue, IReadOnlyList<string> Blockers);
@@ -257,7 +258,10 @@ public static class BriefRenderer
             return;
         }
 
-        var command = verify.Command is { Length: > 0 } ? $"{verify.Command} → " : string.Empty;
+        // doc 16 §3: a substitute or inherited verification names itself, never as a run of verify_cmd.
+        var command = verify.Deviation is { Length: > 0 } deviation
+            ? $"{deviation}: "
+            : verify.Command is { Length: > 0 } ? $"{verify.Command} → " : string.Empty;
         lines.AddRange(Wrap(
             "LAST VERIFY  ",
             $"{command}{verify.ResultLine}, by {verify.RunBy}, {Glyph.Ago(verify.Ago)}",

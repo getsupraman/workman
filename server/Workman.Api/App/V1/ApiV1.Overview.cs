@@ -1,3 +1,4 @@
+using Workman.Core.Domain;
 using Workman.Core.Queries;
 using Workman.Mcp;
 
@@ -32,6 +33,7 @@ public static partial class ApiV1
         // one command, through the query the per-project call runs.
         var doneUnverified = (await board.DoneUnverifiedAsync(scopes, cancellationToken)).Sum(g => g.Count());
         var confirmed = (await board.DoneConfirmedAsync(scopes, cancellationToken)).Sum(g => g.Count());
+        var deviated = (await board.DoneDeviatedAsync(scopes, cancellationToken)).SelectMany(g => g).ToList();
         var forced = (await board.ForcedTransitionsAsync(scopes, cancellationToken)).Sum(g => g.Count());
         var ungated = (await board.UngatedPhasesAsync(scopes, cancellationToken)).Sum(g => g.Count());
         var followupsOpen = (await board.OpenFollowupsAsync(scopes, cancellationToken)).Values.Sum();
@@ -81,6 +83,13 @@ public static partial class ApiV1
             projectViews,
             claims,
             inbox.Count,
-            new HonestyView(doneUnverified, forced, ungated, followupsOpen, confirmed)));
+            new HonestyView(
+                doneUnverified,
+                forced,
+                ungated,
+                followupsOpen,
+                confirmed,
+                deviated.Count(d => d.Basis == EvidenceBasis.Substitute),
+                deviated.Count(d => d.Basis == EvidenceBasis.Inherited))));
     }
 }

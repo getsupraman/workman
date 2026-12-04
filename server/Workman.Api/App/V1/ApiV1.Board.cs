@@ -175,7 +175,8 @@ public static partial class ApiV1
                     claim,
                     row.Commit,
                     row is { VerificationPassed: { } passed, VerificationRunBy: { } runBy, VerificationAt: { } at }
-                        ? new VerificationSummaryView(passed, V1Text.Snake(runBy), at, row.VerificationConfirmedBy)
+                        ? new VerificationSummaryView(
+                            passed, V1Text.Snake(runBy), at, row.VerificationConfirmedBy, row.VerificationBasis ?? "planned")
                         : null,
                     [.. blockedBy[row.Id].Distinct().Select(book.Item)],
                     Flags(row, claim),
@@ -223,7 +224,8 @@ public static partial class ApiV1
         if (row is { Status: ItemStatus.Done, RequiresVerify: true, OrchestratorVerified: false }
             && row.Resolution is { } resolution && resolution != ItemResolution.Obsolete)
         {
-            flags.Add(row.Confirmed ? "confirmed" : "done_unverified");
+            // doc 16 §3: BoardQueries.DoneDeviatedAsync's twin — a substitute or inherited close is its own flag.
+            flags.Add(row.Deviation ?? (row.Confirmed ? "confirmed" : "done_unverified"));
         }
 
         if (row.Forced)

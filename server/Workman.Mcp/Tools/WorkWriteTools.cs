@@ -98,6 +98,12 @@ public sealed class WorkWriteTools(
         string? confirmed_by = null,
         [Description("Their words.")]
         string? quote = null,
+        [Description("planned | substitute | confirmed | inherited")]
+        string? basis = null,
+        [Description("Substitute, inherited: why.")]
+        string? reason = null,
+        [Description("Inherited: the source item.")]
+        string? by = null,
         CancellationToken cancellationToken = default)
         => await WriteAsync(
             "work_verify",
@@ -105,10 +111,10 @@ public sealed class WorkWriteTools(
             id => string.IsNullOrWhiteSpace(confirmed_by) && string.IsNullOrWhiteSpace(quote)
                 ? writer.VerifyAsync(
                     id, @ref, caller.Actor, command, result_line, passed ?? true, run_by, counts, red_check,
-                    cancellationToken)
+                    cancellationToken, basis, reason, by)
                 : writer.ConfirmAsync(
                     id, @ref, caller.Actor, confirmed_by, quote, command, result_line, passed is not null,
-                    cancellationToken),
+                    cancellationToken, basis, reason, by),
             cancellationToken);
 
     [Authorize(Policy = WorkmanPolicies.Worker)]

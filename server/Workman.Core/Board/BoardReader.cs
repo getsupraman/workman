@@ -303,7 +303,8 @@ public sealed partial class BoardReader(WorkmanQueries queries, BoardQueries boa
                     Since(verify.At),
                     verify.Passed,
                     verify.ConfirmedBy,
-                    verify.Quote),
+                    verify.Quote,
+                    verify.Basis == EvidenceBasis.Substitute ? Deviated.Substitute(verify.Command, verify.Reason) : null),
             Attention: attention,
             NotesConsumed: IsWorkerVariant(variant) && shown.Any(n => n.ToItemId == item.Id),
             Dates: await DatesAsync(scope, callable, cancellationToken));

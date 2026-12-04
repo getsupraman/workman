@@ -93,8 +93,22 @@ export type JournalEvent = {
   summary: string | null
 }
 
-/** `confirmed`: closed on a person's confirmation, counted in neither `doneUnverified` nor as verified (C343). */
-export type Honesty = { doneUnverified: number; forced: number; ungated: number; followupsOpen: number; confirmed: number }
+/**
+ * `confirmed`: closed on a person's confirmation, counted in neither `doneUnverified` nor as verified (C343).
+ * `substitute`, `inherited`: closed on another command or on another item's verification (doc 16 §3), never planned passes.
+ */
+export type Honesty = {
+  doneUnverified: number
+  forced: number
+  ungated: number
+  followupsOpen: number
+  confirmed: number
+  substitute?: number
+  inherited?: number
+}
+
+/** What a verification observed (doc 16 §3). A server before it sends none, which reads as planned. */
+export type Basis = 'planned' | 'substitute' | 'confirmed' | 'inherited'
 
 export type RunOverview = {
   item: ItemRef
@@ -127,7 +141,7 @@ export type Overview = {
 }
 
 /** `confirmedBy` is set when the latest evidence is a person's confirmation, which is never a passed run. */
-export type Verification = { passed: boolean; runBy: string; at: string; confirmedBy?: string | null }
+export type Verification = { passed: boolean; runBy: string; at: string; confirmedBy?: string | null; basis?: Basis }
 
 export type BoardRow = {
   item: ItemRef
@@ -190,6 +204,8 @@ export type BarLeaf = {
   waitingOn: string[]
   /** The latest evidence is a person's confirmation: not proof, and not its absence either. */
   confirmed?: boolean
+  /** The latest evidence is a substitute or an inherited verification: not a planned pass (doc 16 §3). */
+  deviation?: 'substitute' | 'inherited' | null
 }
 
 /** What a run's bar draws: its leaves in board order, the first row holding a claim, and the run's close. */
@@ -229,6 +245,10 @@ export type VerificationRecord = {
   /** A confirmation by a person: who, and their words (`resultLine` holds the same words). */
   confirmedBy?: string | null
   quote?: string | null
+  /** doc 16 §3: a substitute names its `reason`; an inherited one its source in `inheritedFrom`, and its reason. */
+  basis?: Basis
+  reason?: string | null
+  inheritedFrom?: string | null
 }
 
 export type Note = {

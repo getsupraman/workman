@@ -62,7 +62,8 @@ public static partial class ApiV1
                             claims.GetValueOrDefault(r.Id) is { Expired: true },
                             r.Proof,
                             [.. blockedBy[r.Id].Distinct().Select(id => book.Item(id).QualifiedRef)],
-                            r.Confirmed);
+                            r.Confirmed,
+                            r.Deviation);
                     })]);
             })]));
     }

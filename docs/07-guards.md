@@ -103,7 +103,7 @@ Refused unless **all** hold. Each maps to a rule the corpus shows being broken:
 | # | Condition | The corpus failure it prevents |
 |---|---|---|
 | 1 | every `item_criterion` is `checked` | 424 unchecked boxes in "finished" runs |
-| 2 | ≥1 `verification` with `passed = true` and **`run_by = 'orchestrator'`**. If **both** the item's `verify_cmd` and the verification's `command` are present they must match; a null `command` does **not** fail the guard. **Or** a confirmation by a person (below) — but **only** when the item's `verify_cmd` is empty or explicitly marked `verify_manual` | *"worker self-reports of 'tests pass' are the claim you would most regret trusting"* |
+| 2 | ≥1 passed `verification` whose **basis** is allowed for this item (below, "Typed evidence"): **`planned`** with **`run_by = 'orchestrator'`** — if **both** the item's `verify_cmd` and the verification's `command` are present they must match; a null `command` does **not** fail the guard; **`substitute`** with `run_by = 'orchestrator'` and a reason; **`confirmed`**, a person's confirmation (below) — but **only** when the item's `verify_cmd` is empty or explicitly marked `verify_manual`; **`inherited`** with `run_by = 'orchestrator'`, a reason, and a source that still holds | *"worker self-reports of 'tests pass' are the claim you would most regret trusting"* |
 | 3 | no child item is open — except a run's own `backlog` phase, which the close carries out (§4) | a phase closed over unfinished tasks |
 | 4 | no open `finding` with `severity = 'blocker'` targets it | gate blockers dissolved into prose |
 | 5 | for kinds with `requires_commit` **set**: ≥1 `artifact` of kind `commit`. **No seeded kind sets it, `task` included** — see below | *"every accepted task ends in a commit"* — a rule the corpus itself does not keep |
@@ -178,12 +178,12 @@ load agents reached for `force` instead. `verify` and `criteria` bundle those wr
   refuses the call), the verification through `work_verify`'s insert with `run_by` from the token
   (`Actor.RunnerFor`), and only then does §3 run, on the result. Without the bundle nothing changes.
 - **A refusal writes nothing**: no verification, no tick, no event. It lists every unmet condition at
-  once, as above. (Planned: a separate `refused` journal event, and typed evidence for condition 2 —
-  [16-observations.md](16-observations.md) §3–§4.)
+  once, as above. (Planned: a separate `refused` journal event — [16-observations.md](16-observations.md) §4.)
 - **Two more conditions, for the bundle's own run.** `verify.passed:false`, or a `verify.command` other
   than the item's `verify_cmd`, refuses the close even when an older green orchestrator run exists:
   the run in this call is the evidence of this close. `command`, `result_line` and `passed` are
-  required.
+  required. The command rule is the planned basis's: a `verify:{basis:"substitute", …}` says explicitly
+  that it ran something else, and why (below).
 - **Reachable from `open` and `ready`**, never-started, only with the bundle (§2).
 - **A worker cannot close.** `work_status` needs the orchestrator policy, and the writer refuses a
   worker-role caller that supplies the bundle anyway (C344).
@@ -226,6 +226,47 @@ work_status(ref, to:"done", verify:{confirmed_by:"Dana", quote:"…"}, criteria:
   (event kind `confirmed`), the close's success text, `/api/v1` and the dashboard — never Passed, ✓ or a runner's
   name. It is counted on its own: not in *closed without independent proof*, not as verified; `work_audit` lists it
   under `done-confirmed`, apart from `done-unverified` and `forced-closure`.
+
+### Typed evidence: substitute and inherited
+
+Work verified another way — a different command, or by the item that actually did it — could only close by
+rewriting `verify_cmd`, which falsifies the plan, or by `force`. Since ops-feedback/3
+([16-observations.md](16-observations.md) §3) every verification carries a **basis** saying what it observed:
+
+| Basis | What it is | Who records it | Needs |
+|---|---|---|---|
+| `planned` | the item's own `verify_cmd`, run — the default, and every row before this | anyone; only an orchestrator's satisfies condition 2 (C344) | — |
+| `substitute` | another command, run instead of the planned one | orchestrator, controller | `command`, `result_line`, `passed`, `reason` |
+| `confirmed` | a person's word (above) | orchestrator, controller, human | `confirmed_by`, `quote` |
+| `inherited` | another item's passed verification | orchestrator, controller | `by`, `reason` |
+
+```
+work_verify(ref, basis:"substitute", command:"…", result_line:"…", reason:"…")
+work_verify(ref, basis:"inherited", by:"<ref>", reason:"…")
+work_status(ref, to:"done", verify:{basis:"substitute", command, result_line, passed, reason} | {basis:"inherited", by, reason}, …)
+```
+
+- **The same forms on both write paths**, refused with nothing written when half given. No `basis` is `planned`, or
+  `confirmed` when `confirmed_by` is given, exactly as before; a `reason` or `by` on planned or confirmed evidence is
+  refused, as is a basis outside the four.
+- **Never a worker, never a person at the dashboard.** A worker is refused with its route — `work_report(…,
+  verify:"…", deviations:"<why not verify_cmd>")` — and hands back what it ran instead.
+- **An inherited verification's source must hold**: it is `done`, and has a passed verification that its own
+  condition 2 accepts on its own terms — never itself inherited — that **ran after the inheriting item was created**
+  (decision 2026-12-04), so old evidence cannot close newer work. It is checked when the row is written and again
+  when the guard runs, so a source reopened afterwards lends nothing. The row has no command; it is passed, run by the
+  recording orchestrator, with the source in `inherited_from` and `Inherited from <ref> — <reason>` as its
+  `result_line`.
+- **`verify_cmd` is never rewritten.** The plan stays what was planned; the evidence says what was done.
+- **Shown as what it is**: `Substitute: <command> — <reason>` and `Inherited from <ref> — <reason>` in `work_get`'s
+  evidence line, the brief's LAST VERIFY, `work_history`, the close's success text, `/api/v1` and the dashboard. A
+  substitute or inherited close is never counted as a planned pass: the row flag is `substitute` or `inherited` (not
+  `⚠ no verify`), the honesty strip counts each apart, and `work_audit` lists them under `done-substitute` and
+  `done-inherited`, beside `done-confirmed`.
+- **Schema** (`20261204090000_TypedEvidence`): `verification.basis` (text, default `planned`), `reason`,
+  `inherited_from` (an item); checks that a substitute has a command and a reason, an inherited one a source and a
+  reason, a confirmation is `confirmed`, and a reason belongs to a deviation. Backfill: a row with `confirmed_by` is
+  `confirmed`, every other `planned`.
 
 Everything else in §3 is unchanged.
 

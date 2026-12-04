@@ -78,7 +78,10 @@ public sealed record VerificationRow(
     VerifyRunner RunBy,
     DateTimeOffset At,
     string? ConfirmedBy,
-    string? Quote);
+    string? Quote,
+    EvidenceBasis Basis,
+    string? Reason,
+    string? InheritedFrom);
 
 /// <summary>
 /// Per-item evidence and shape for the flag vocabulary of doc 06 §2, keyed by <see cref="Id"/>: a
@@ -107,6 +110,8 @@ public sealed record ItemFacts(
     string? VerifyCmd,
     bool VerifyManual,
     int Confirmations,
+    int Substitutes,
+    int Inherits,
     string? LastHolder,
     DateTimeOffset? LapsedAt);
 
@@ -196,6 +201,17 @@ public sealed record ConfirmedRow(
     DateTimeOffset? ClosedAt,
     string ConfirmedBy,
     string Quote);
+
+/// <summary>A close that rests on a substitute or an inherited verification (doc 16 §3): its basis, and what it stood on.</summary>
+public sealed record DeviatedRow(
+    string Ref,
+    string QualifiedRef,
+    Guid Id,
+    DateTimeOffset? ClosedAt,
+    EvidenceBasis Basis,
+    string? Command,
+    string? Reason,
+    string? InheritedFrom);
 
 public sealed record EventRow(
     long Seq,
