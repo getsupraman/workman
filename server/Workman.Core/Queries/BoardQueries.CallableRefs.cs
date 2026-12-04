@@ -11,24 +11,40 @@ public sealed partial class BoardQueries
     public async Task<IReadOnlyDictionary<Guid, string>> CallableRefsAsync(
         IReadOnlyCollection<(ScopeRef Item, bool RefShared)> items,
         CancellationToken cancellationToken = default)
+        => (await RefFormsAsync([.. items.Select(i => (i.Item, i.RefShared, (string?)null))], cancellationToken))
+            .ToDictionary(f => f.Key, f => f.Value.Callable);
+
+    /// <summary>An item's callable ref, and the path its <c>/r</c> link prints (null when no full ref was given).</summary>
+    public sealed record RefForms(string Callable, string? Link);
+
+    /// <summary>
+    /// <see cref="CallableRefsAsync"/>, and in the same two commands <see cref="LinkRefAsync(Guid, Guid, string, CancellationToken)"/>
+    /// for every item given a full ref (ops-feedback/6): the full ref while it resolves to the item alone, else the first of
+    /// the callable forms that does. An unshared ref names its item alone in every form, so its full ref stands unchecked.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<Guid, RefForms>> RefFormsAsync(
+        IReadOnlyCollection<(ScopeRef Item, bool RefShared, string? FullRef)> items,
+        CancellationToken cancellationToken = default)
     {
-        var callable = new Dictionary<Guid, string>();
+        var forms = new Dictionary<Guid, RefForms>();
         var shared = new List<ScopeRef>();
-        foreach (var (item, refShared) in items)
+        var fullRefs = new Dictionary<Guid, string?>();
+        foreach (var (item, refShared, fullRef) in items)
         {
             if (refShared)
             {
                 shared.Add(item);
+                fullRefs[item.Id] = fullRef;
             }
             else
             {
-                callable[item.Id] = item.Ref;
+                forms[item.Id] = new RefForms(item.Ref, fullRef);
             }
         }
 
         if (shared.Count == 0)
         {
-            return callable;
+            return forms;
         }
 
         var context = (await ListAsync<FormContext>(
@@ -46,10 +62,13 @@ public sealed partial class BoardQueries
         // Every item's forms in CallableRefAsync's order: its qualified ref first when it has a scope of its own,
         // then UniqueRefAsync's list.
         var tries = shared.ToDictionary(s => s.Id, s => Forms(s, context.GetValueOrDefault(s.Id)));
+        var links = shared.ToDictionary(
+            s => s.Id,
+            s => fullRefs[s.Id] is { Length: > 0 } fullRef ? [fullRef, .. tries[s.Id]] : new List<string>());
 
         var lookups = new List<FormLookup>();
         var index = new Dictionary<FormLookup, int>();
-        foreach (var form in tries.Values.SelectMany(f => f).Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var form in tries.Values.Concat(links.Values).SelectMany(f => f).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             foreach (var lookup in Lookups(form))
             {
@@ -61,7 +80,7 @@ public sealed partial class BoardQueries
         }
 
         var workspaces = shared.Select(s => s.WorkspaceId).Distinct().ToList();
-        var matches = new Dictionary<(Guid Workspace, int Lookup), List<Guid>>();
+        var matches = new Dictionary<(Guid Workspace, int Lookup), List<FormMatch>>();
         if (lookups.Count > 0)
         {
             foreach (var hit in await ListAsync<FormMatch>(
@@ -72,6 +91,8 @@ public sealed partial class BoardQueries
                            SELECT * FROM unnest(@projects, @qualifiers, @leaves) WITH ORDINALITY AS f(project, qualifier, leaf, n)
                          ), c AS MATERIALIZED (
                            SELECT i.id, i.workspace_id,
+                                  i.ref_scope_id = i.id                              AS self_scoped,
+                                  i.kind = 'project'                                 AS is_project,
                                   lower(i.ref)                                       AS leaf,
                                   lower(coalesce(s.ref, i.ref))                      AS scoped,
                                   CASE WHEN i.ref_scope_id = i.id THEN lower(p.ref) END AS parent,
@@ -84,7 +105,8 @@ public sealed partial class BoardQueries
                            WHERE  i.workspace_id = ANY(@workspaces)
                              AND  lower(i.ref) = ANY(@leaves)
                          )
-                         SELECT c.workspace_id AS "WorkspaceId", f.n::int AS "Lookup", c.id AS "Id"
+                         SELECT c.workspace_id AS "WorkspaceId", f.n::int AS "Lookup", c.id AS "Id",
+                                coalesce(c.self_scoped, false) AS "SelfScoped", c.is_project AS "IsProject"
                          FROM   f
                          JOIN   c ON c.leaf = f.leaf
                          WHERE  (f.qualifier IS NULL OR c.scoped = f.qualifier OR c.parent = f.qualifier)
@@ -105,32 +127,46 @@ public sealed partial class BoardQueries
                     matches[key] = ids = [];
                 }
 
-                ids.Add(hit.Id);
+                ids.Add(hit);
             }
         }
 
         IReadOnlyList<Guid> Resolve(Guid workspace, string form)
         {
-            IReadOnlyList<Guid> Of(FormLookup lookup) => matches.GetValueOrDefault((workspace, index[lookup])) ?? [];
+            IReadOnlyList<FormMatch> Of(FormLookup lookup) => matches.GetValueOrDefault((workspace, index[lookup])) ?? [];
 
-            var all = Lookups(form);
-            return all switch
+            // ResolveAsync's two narrowings (mcp-fit/1), so a form it resolves to one item is found here too
+            // (ops-feedback/6): project/scope/ref names the ref numbered inside, and x/x names the project x itself.
+            IReadOnlyList<FormMatch> found = Lookups(form) switch
             {
                 [] => [],
+                [{ Project: not null } numbered] => Of(numbered) is var hits
+                                                    && hits.Any(h => !h.SelfScoped) && hits.Any(h => h.SelfScoped)
+                    ? [.. hits.Where(h => !h.SelfScoped)]
+                    : hits,
                 [var only] => Of(only),
-                [var byRun, var byProject] => Of(byRun) is { Count: > 0 } run ? run : Of(byProject),
+                [var byRun, var byProject] => Of(byRun) is { Count: > 0 } run
+                    ? run.Count > 1 && byRun.Qualifier == byRun.Leaf && run.Where(h => h.IsProject).ToList() is [var project]
+                        ? [project]
+                        : run
+                    : Of(byProject),
                 _ => throw new InvalidOperationException("a form resolves one way or two"),
             };
+
+            return [.. found.Select(h => h.Id)];
         }
 
         foreach (var item in shared)
         {
+            bool Alone(string form) => Resolve(item.WorkspaceId, form) is [var only] && only == item.Id;
+
             var qualified = item.QualifiedRef ?? item.Ref;
-            callable[item.Id] = tries[item.Id].FirstOrDefault(form => Resolve(item.WorkspaceId, form) is [var only] && only == item.Id)
-                ?? qualified;
+            forms[item.Id] = new RefForms(
+                tries[item.Id].FirstOrDefault(Alone) ?? qualified,
+                fullRefs[item.Id] is { Length: > 0 } fullRef ? links[item.Id].FirstOrDefault(Alone) ?? fullRef : null);
         }
 
-        return callable;
+        return forms;
     }
 
     private const string NearestProjectRef =
@@ -200,5 +236,5 @@ public sealed partial class BoardQueries
 
     private sealed record FormContext(Guid Id, string? ParentRef, string? ProjectRef);
 
-    private sealed record FormMatch(Guid WorkspaceId, int Lookup, Guid Id);
+    private sealed record FormMatch(Guid WorkspaceId, int Lookup, Guid Id, bool SelfScoped, bool IsProject);
 }

@@ -120,7 +120,8 @@ public sealed record BlockerRow(
     string QualifiedRef,
     string FindingTitle,
     string? TargetRef,
-    Guid FindingId);
+    Guid FindingId,
+    string? TargetQualifiedRef = null);
 
 public sealed record BlockedRow(
     Guid ItemId,

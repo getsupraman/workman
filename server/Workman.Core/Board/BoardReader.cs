@@ -385,7 +385,7 @@ public sealed partial class BoardReader(WorkmanQueries queries, BoardQueries boa
     /// </summary>
     private async Task<string> WithWebAsync(string brief, ScopeRef item, string webBase, CancellationToken cancellationToken)
     {
-        if (await board.FullRefAsync(item.Id, cancellationToken) is not { Length: > 0 } fullRef)
+        if (await board.LinkRefAsync(item.WorkspaceId, item.Id, cancellationToken) is not { Length: > 0 } fullRef)
         {
             return brief;
         }
@@ -452,7 +452,9 @@ public sealed partial class BoardReader(WorkmanQueries queries, BoardQueries boa
 
         foreach (var blocker in await board.BlockerFindingsAsync(item.Id, cancellationToken))
         {
-            var target = blocker.TargetRef is { Length: > 0 } ? $" against {blocker.TargetRef}" : string.Empty;
+            var target = blocker.TargetRef is { Length: > 0 } targetRef
+                ? $" against {Shown(targetRef, blocker.TargetQualifiedRef)}"
+                : string.Empty;
             var shown = Shown(blocker.FindingRef, blocker.QualifiedRef);
             lines.Add(new AttentionLine(
                 AttentionRank.BlockerFinding,
@@ -499,12 +501,13 @@ public sealed partial class BoardReader(WorkmanQueries queries, BoardQueries boa
                     dated.Ref,
                     dated.QualifiedRef));
             }
-            else if (dated.Blockers.Length > 0)
+            else if (dated.BlockerRefs.Length > 0)
             {
+                string[] blockers = [.. dated.BlockerRefs.Zip(dated.BlockerQualifiedRefs, Shown)];
                 lines.Add(new AttentionLine(
                     AttentionRank.DueSoonBlocked,
-                    $"{dated.Ref} {DueIn(dated.DaysLeft)}, still blocked by {string.Join(", ", dated.Blockers)}",
-                    $"work_get(refs:[\"{dated.Blockers[0]}\"]) to unblock it",
+                    $"{dated.Ref} {DueIn(dated.DaysLeft)}, still blocked by {string.Join(", ", blockers)}",
+                    $"work_get(refs:[\"{blockers[0]}\"]) to unblock it",
                     dated.Ref,
                     dated.QualifiedRef));
             }

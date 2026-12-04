@@ -15,6 +15,7 @@ internal sealed class V1Book(ApiQueries api, BoardQueries board)
 {
     private readonly Dictionary<Guid, RefRow> _rows = [];
     private readonly Dictionary<Guid, ItemRefView> _refs = [];
+    private readonly Dictionary<Guid, string> _links = [];
     private readonly Dictionary<Guid, Placement> _placements = [];
     private readonly Dictionary<Guid, SessionView> _sessions = [];
 
@@ -27,20 +28,24 @@ internal sealed class V1Book(ApiQueries api, BoardQueries board)
         }
 
         var rows = await api.RefsAsync(missing, cancellationToken);
-        var callable = await board.CallableRefsAsync([.. rows.Select(r => (r.Scope, r.RefShared))], cancellationToken);
+        var forms = await board.RefFormsAsync([.. rows.Select(r => (r.Scope, r.RefShared, (string?)r.FullRef))], cancellationToken);
         foreach (var row in rows)
         {
+            _links[row.Id] = forms[row.Id].Link ?? row.FullRef;
             _rows[row.Id] = row;
             _refs[row.Id] = new ItemRefView(
                 row.Id,
                 row.Ref,
-                callable[row.Id],
+                forms[row.Id].Callable,
                 row.Kind,
                 row.Title,
                 V1Text.Status(row.Status),
                 row.FullRef);
         }
     }
+
+    /// <summary>The path a link to the item puts after <c>/r/</c> (ops-feedback/6): <see cref="BoardQueries.RefFormsAsync"/>'s link.</summary>
+    public string LinkRef(Guid id) => _links[id];
 
     public Task ItemsAsync(IEnumerable<Guid> ids, CancellationToken cancellationToken)
         => ItemsAsync(ids.Select(id => (Guid?)id), cancellationToken);

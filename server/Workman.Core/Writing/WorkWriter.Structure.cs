@@ -103,6 +103,7 @@ public sealed partial class WorkWriter
         var created = new List<(int Line, Guid Id, string Ref, string Tail)>();
         var unnamed = new List<Unmet>();
         var suggested = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var hints = new List<(int Line, IReadOnlyList<Similar> Items)>();
 
         foreach (var wanted in items)
         {
@@ -335,6 +336,12 @@ public sealed partial class WorkWriter
             }
 
             written.AddRange(restored.Select(r => $"          project {r} unarchived — new work arrived"));
+
+            if (await SimilarOpenAsync(connection, transaction, row2.Id, cancellationToken) is { Count: > 0 } similar)
+            {
+                hints.Add((written.Count, similar));
+                written.Add(string.Empty);
+            }
         }
 
         if (unnamed.Count > 0)
@@ -355,6 +362,20 @@ public sealed partial class WorkWriter
             var printed = await board.PrintableRefAsync(workspaceId, id, reference, cancellationToken);
             written[line] = $"{Glyph.Pad(printed, 8)}  {tail}";
             firstRef = firstRef.Length == 0 ? printed : firstRef;
+        }
+
+        foreach (var (line, similar) in hints)
+        {
+            var rows = new List<string>();
+            foreach (var other in similar)
+            {
+                // A row: it carries the ref whose work_get prints the title whole (doc 06, "What may be shortened").
+                var head = SimilarHead(await board.PrintableRefAsync(workspaceId, other.Id, other.Ref, cancellationToken));
+                var room = SimilarWidth - 4 - head.Length - 2;
+                rows.Add(room < 8 ? head : $"{head}  {Glyph.Row(other.Title, room)}");
+            }
+
+            written[line] = string.Join("\n    ", rows);
         }
 
         return WriteResult.Ok(string.Join(
@@ -690,6 +711,12 @@ public sealed partial class WorkWriter
 
         const string sql = "UPDATE item SET parent_id = @parent, seq = @seq, revision = revision + 1 WHERE id = @id;";
 
+        var reparented = parentId != item.ParentId;
+        var held = reparented
+            ? (await SubtreeClashesAsync(connection, transaction, item.Id, cancellationToken))
+                .Select(c => (c.Id, c.OtherId)).ToHashSet()
+            : [];
+
         try
         {
             await connection.ExecuteAsync(new CommandDefinition(
@@ -701,6 +728,19 @@ public sealed partial class WorkWriter
         catch (PostgresException refused)
         {
             return WriteResult.No(FromPostgres(refused, $"work_move(ref:\"{item.Ref}\")"));
+        }
+
+        // ops-feedback/6: the qualified-name guard work_create runs. A collision the rows already held stays as it was.
+        if (reparented
+            && (await SubtreeClashesAsync(connection, transaction, item.Id, cancellationToken))
+                .FirstOrDefault(c => !held.Contains((c.Id, c.OtherId))) is { } clash)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            var asked = reference!.Trim();
+            var call = !Blank(parent) && Blank(anchorRef)
+                ? $"work_move(ref:\"{asked}\", parent:\"{parent!.Trim()}\")"
+                : $"work_move(ref:\"{asked}\", {(Blank(before) ? "after" : "before")}:\"{anchorRef!.Trim()}\")";
+            return WriteResult.No(MoveRefTaken(call, asked, item, clash));
         }
 
         await EventAsync(
@@ -1346,15 +1386,117 @@ public sealed partial class WorkWriter
     private static string QualifiedRefTaken(string kind, string reference, string parentRef, Clash clash, string parentArg, string free)
     {
         var path = $"{parentRef}/{reference}";
-        var other = clash.Ref.Equals(parentRef, StringComparison.OrdinalIgnoreCase)
-            ?$"the {clash.Kind} {parentRef} itself"
-            : $"the {clash.Kind} {clash.Ref}";
+        var other = ClashOther(clash, parentRef);
 
         return Refusal.Blocked(
             $"work_create(items:[{{kind:\"{kind}\", parent:\"{parentArg}\", ref:\"{reference}\"}}]) — \"{path}\" "
             + $"would name both this {kind} and {other}.",
             $"a qualified ref must name one item, or one of the two could only be reached by work_tree; \"{free}\" is free",
             $"work_create(items:[{{kind:\"{kind}\", parent:\"{parentArg}\", ref:\"{free}\", …}}])",
+            "work_tree() to see the refs already taken");
+    }
+
+    /// <summary>
+    /// ops-feedback/6 (doc 16 §6a). pg_trgm's <c>similarity</c> of two titles at or above which <c>work_create</c> names
+    /// the open item as possibly the same work. A hint, never a refusal, so it can afford to be generous.
+    /// </summary>
+    internal const float SimilarTitleThreshold = 0.5f;
+
+    private const int SimilarShown = 3;
+
+    internal sealed record Similar(Guid Id, string Ref, string Title);
+
+    /// <summary>
+    /// Up to <see cref="SimilarShown"/> open items in the new item's project whose title is similar to its own, most
+    /// similar first; none for an item under no project. Its own ancestors are left out: a task titled like its run is
+    /// the run's work, not a second copy of it.
+    /// </summary>
+    private static async Task<IReadOnlyList<Similar>> SimilarOpenAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid itemId,
+        CancellationToken cancellationToken)
+    {
+        const string sql =
+            """
+            SELECT o.id AS "Id", o.ref AS "Ref", o.title AS "Title"
+            FROM   item n
+            JOIN   LATERAL (
+                       SELECT a.id FROM item a
+                       WHERE  a.kind = 'project' AND a.id = ANY(n.ancestors)
+                       ORDER  BY array_position(n.ancestors, a.id) DESC
+                       LIMIT  1) pj ON true
+            JOIN   item o ON o.workspace_id = n.workspace_id AND o.ancestors @> ARRAY[pj.id]
+            WHERE  n.id = @id
+              AND  o.id <> n.id
+              AND  o.id <> ALL(n.ancestors)
+              AND  o.status NOT IN ('done','cancelled','superseded')
+              AND  similarity(o.title, n.title) >= @threshold
+            ORDER  BY similarity(o.title, n.title) DESC, o.seq, o.id
+            LIMIT  @limit;
+            """;
+
+        return (await connection.QueryAsync<Similar>(new CommandDefinition(
+            sql,
+            new { id = itemId, threshold = SimilarTitleThreshold, limit = SimilarShown },
+            transaction,
+            cancellationToken: cancellationToken))).AsList();
+    }
+
+    /// <summary>The columns a similar-item line fits in, the result's four-space indent included.</summary>
+    private const int SimilarWidth = 100;
+
+    /// <summary>One similar item, indented under the created row; <c>CreateAsync</c> adds as much title as fits.</summary>
+    private static string SimilarHead(string reference) => $"          similar, open: work_get(refs:[\"{reference}\"])";
+
+    private static string ClashOther(Clash clash, string parentRef)
+        => clash.Ref.Equals(parentRef, StringComparison.OrdinalIgnoreCase)
+            ? $"the {clash.Kind} {parentRef} itself"
+            : $"the {clash.Kind} {clash.Ref}";
+
+    private sealed record SubtreeClash(Guid Id, string Ref, string Kind, Guid OtherId, string OtherRef, string OtherKind, string Holder);
+
+    /// <summary>
+    /// ops-feedback/6. <see cref="QualifiedClashAsync"/>'s two shapes for every item at or under <paramref name="itemId"/>,
+    /// as the rows stand now: an item numbered in a scope beside a self-scoped child of that scope with its name, and a
+    /// self-scoped item named like its self-scoped parent or like an item numbered in that parent. <c>Holder</c> is the
+    /// ref the colliding path starts with. A move reads it before and after, and refuses only what the move added.
+    /// </summary>
+    private static async Task<IReadOnlyList<SubtreeClash>> SubtreeClashesAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid itemId,
+        CancellationToken cancellationToken)
+    {
+        const string sql =
+            """
+            SELECT a.id AS "Id", a.ref AS "Ref", a.kind AS "Kind",
+                   b.id AS "OtherId", b.ref AS "OtherRef", b.kind AS "OtherKind", h.ref AS "Holder"
+            FROM   item a
+            JOIN   item h ON h.id = CASE WHEN a.ref_scope_id = a.id THEN a.parent_id ELSE a.ref_scope_id END
+            JOIN   item b ON b.workspace_id = a.workspace_id AND lower(b.ref) = lower(a.ref) AND b.id <> a.id
+            WHERE  (a.id = @item OR a.ancestors @> ARRAY[@item]::uuid[])
+              AND  (   (a.ref_scope_id <> a.id
+                        AND b.ref_scope_id = b.id AND b.parent_id = a.ref_scope_id)
+                    OR (a.ref_scope_id = a.id AND h.ref_scope_id = h.id
+                        AND (b.id = h.id OR (b.ref_scope_id = h.id AND b.id <> h.id))))
+            ORDER  BY array_length(a.ancestors, 1), a.seq, b.seq;
+            """;
+
+        return (await connection.QueryAsync<SubtreeClash>(new CommandDefinition(
+            sql, new { item = itemId }, transaction, cancellationToken: cancellationToken))).AsList();
+    }
+
+    private static string MoveRefTaken(string call, string asked, ItemRow item, SubtreeClash clash)
+    {
+        var path = $"{clash.Holder}/{clash.Ref}";
+        var named = clash.Id == item.Id ? $"this {item.Kind}" : $"the {clash.Kind} {clash.Ref} under it";
+        var other = ClashOther(new Clash(clash.OtherKind, clash.OtherRef), clash.Holder);
+
+        return Refusal.Blocked(
+            $"{call} — \"{path}\" would name both {named} and {other}.",
+            "a qualified ref must name one item, or one of the two could only be reached by work_tree; nothing was moved",
+            $"work_move(ref:\"{asked}\", parent:\"<a parent where {clash.Ref} names one item>\")",
             "work_tree() to see the refs already taken");
     }
 

@@ -430,7 +430,7 @@ public sealed partial class BoardReader
             lines.Add($"  uri       {WorkUris.Item(callable)}");
             lines.Add($"  brief     {WorkUris.ItemBrief(callable)} — read it with ReadMcpResourceTool");
 
-            if (webBase is not null && await board.FullRefAsync(item.Id, cancellationToken) is { Length: > 0 } fullRef)
+            if (webBase is not null && await board.LinkRefAsync(workspaceId, item.Id, cancellationToken) is { Length: > 0 } fullRef)
             {
                 lines.Add($"  web       {WebLinks.Link(webBase, fullRef)}");
             }

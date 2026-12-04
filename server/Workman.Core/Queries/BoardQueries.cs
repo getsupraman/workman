@@ -859,11 +859,14 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
                     i.title AS "FindingTitle",
                     t.ref   AS "TargetRef",
                     i.id    AS "FindingId",
+                    CASE WHEN ts.ref IS NULL THEN t.ref ELSE ts.ref || '/' || t.ref END
+                           AS "TargetQualifiedRef",
                     {Scoped.Column}
              FROM   item i
              {Scoped.JoinItem}
              LEFT   JOIN item s ON s.id = i.ref_scope_id AND s.id <> i.id
              LEFT   JOIN item t ON t.id = i.parent_id
+             LEFT   JOIN item ts ON ts.id = t.ref_scope_id AND ts.id <> t.id
              WHERE  i.kind = 'finding'
                AND  i.severity = 'blocker'
                AND  i.status NOT IN ('done','cancelled','superseded')
@@ -1545,6 +1548,36 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
                    ORDER  BY array_position(i.ancestors, a.id) DESC
                    LIMIT  1) pj ON true
         """;
+
+    /// <summary>
+    /// ops-feedback/6 (doc 16 §6c). The path a <c>web</c> line prints for an item: its full ref while <c>/r</c> resolves
+    /// that to the item alone, else the shortest form <see cref="UniqueRefAsync"/> checked to. A project-level followup
+    /// beside a run of its name shares <c>acme/ga4</c> with it, and a run named like its project has the project's
+    /// <c>neo/neo</c>; a link that lands on a chooser or on the other item is no link. Null for an item with no ref.
+    /// </summary>
+    public async Task<string?> LinkRefAsync(Guid workspaceId, Guid itemId, CancellationToken cancellationToken = default)
+        => await FullRefAsync(itemId, cancellationToken) is { Length: > 0 } fullRef
+            ? await LinkRefAsync(workspaceId, itemId, fullRef, cancellationToken)
+            : null;
+
+    /// <summary><see cref="LinkRefAsync(Guid, Guid, CancellationToken)"/> for a row that already carries its full ref.</summary>
+    public async Task<string> LinkRefAsync(
+        Guid workspaceId,
+        Guid itemId,
+        string fullRef,
+        CancellationToken cancellationToken = default)
+    {
+        if (await ResolveAsync(workspaceId, fullRef, cancellationToken) is [var only] && only.Id == itemId)
+        {
+            return fullRef;
+        }
+
+        return (await ResolveAsync(workspaceId, fullRef.Split('/')[^1], cancellationToken)).FirstOrDefault(m => m.Id == itemId)
+                   is { } match
+               && await UniqueRefAsync(workspaceId, match, cancellationToken) is { } form
+            ? form
+            : fullRef;
+    }
 
     public Task<string?> FullRefAsync(Guid itemId, CancellationToken cancellationToken = default)
         => SingleAsync<string>(

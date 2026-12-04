@@ -102,7 +102,7 @@ public static class CalendarEndpoints
                 r.DayAfter,
                 r.At,
                 $"{item.QualifiedRef} {item.Title}",
-                WebLinks.Link(origin, item.FullRef),
+                WebLinks.Link(origin, book.LinkRef(r.Id)),
                 V1Text.Status(r.Status));
         });
 

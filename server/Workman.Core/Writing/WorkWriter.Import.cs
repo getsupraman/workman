@@ -518,11 +518,27 @@ public sealed partial class WorkWriter
         }
 
         var refScope = parent.RefScopeId == parent.Id ? parent.Id : parent.RefScopeId;
+        var lite = new ScopeRefLite(parent.Id, parent.Ref, parent.RefScopeId);
         var reference = Blank(record.Ref)
             ? await DerivedRefAsync(
-                connection, transaction, workspaceId, new ScopeRefLite(parent.Id, parent.Ref, parent.RefScopeId), refScope, kind,
-                ladder[kind].ScopesRefs, cancellationToken)
+                connection, transaction, workspaceId, lite, refScope, kind, ladder[kind].ScopesRefs, cancellationToken)
             : record.Ref!.Trim();
+
+        // ops-feedback/6: the qualified-name guard work_create runs, with the same free ref.
+        if (!Blank(record.Ref)
+            && await QualifiedClashAsync(
+                connection, transaction, workspaceId, lite, refScope, ladder[kind].ScopesRefs, reference, cancellationToken)
+                is { } clash)
+        {
+            var free = await FreeSlugAsync(
+                connection, transaction, workspaceId, lite, refScope, ladder[kind].ScopesRefs, reference,
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase), cancellationToken);
+            return ImportStep.No(Refusal.Blocked(
+                $"{call} — \"{parent.Ref}/{reference}\" would name both this {kind} and {ClashOther(clash, parent.Ref)}.",
+                $"a qualified ref must name one item, or one of the two could only be reached by work_tree; \"{free}\" is free",
+                $"work_import(project:\"{project.Ref}\", items:[…]) with that row's ref:\"{free}\"",
+                $"work_tree(scope:\"{project.Ref}\") to see the refs already taken"));
+        }
 
         var row = new NewRow(
             Guid.CreateVersion7(),

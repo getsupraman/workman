@@ -16,7 +16,9 @@ public sealed record DueSoonRow(
     DateTimeOffset DueEnd,
     int DaysLeft,
     bool Overdue,
-    string[] Blockers);
+    string[] Blockers,
+    string[] BlockerRefs,
+    string[] BlockerQualifiedRefs);
 
 /// <summary>Today in the workspace's zone, with the zone's name — what the dates block prints and links on.</summary>
 public sealed record ZoneToday(string Zone, string Day)
@@ -86,6 +88,19 @@ public sealed partial class BoardQueries
                          WHERE  l.to_item_id = d.id AND l.type = 'blocks'
                            AND  b.status NOT IN ('done','cancelled','superseded')
                          ORDER  BY b.seq) AS "Blockers",
+                   ARRAY(SELECT b.ref
+                         FROM   item_link l
+                         JOIN   item b ON b.id = l.from_item_id
+                         WHERE  l.to_item_id = d.id AND l.type = 'blocks'
+                           AND  b.status NOT IN ('done','cancelled','superseded')
+                         ORDER  BY b.seq) AS "BlockerRefs",
+                   ARRAY(SELECT CASE WHEN bs.id IS NULL THEN b.ref ELSE bs.ref || '/' || b.ref END
+                         FROM   item_link l
+                         JOIN   item b ON b.id = l.from_item_id
+                         LEFT   JOIN item bs ON bs.id = b.ref_scope_id AND bs.id <> b.id
+                         WHERE  l.to_item_id = d.id AND l.type = 'blocks'
+                           AND  b.status NOT IN ('done','cancelled','superseded')
+                         ORDER  BY b.seq) AS "BlockerQualifiedRefs",
                    d.scope_id AS "ForScope"
             FROM   dayed d
             LEFT   JOIN item rs ON rs.id = d.ref_scope_id AND rs.id <> d.id

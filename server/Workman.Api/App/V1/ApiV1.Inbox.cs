@@ -255,7 +255,7 @@ public static partial class ApiV1
                     w.Tree,
                     target,
                     w.Count,
-                    webBase is not null && item.FullRef is { Length: > 0 } fullRef ? WebLinks.Link(webBase, fullRef) : null,
+                    webBase is not null && item.FullRef is { Length: > 0 } ? WebLinks.Link(webBase, book.LinkRef(w.ItemId)) : null,
                     group,
                     dated?.Due,
                     dated?.Due is null ? null : dated.DueEnd);

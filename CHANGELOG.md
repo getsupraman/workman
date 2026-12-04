@@ -47,6 +47,20 @@ All notable changes to the Workman server and the `workman` plugin are recorded 
 
 ### Added
 
+- **Identity on every naming path (doc 16 §6).**
+  - `work_create` names possible duplicates: under each created item whose title is similar (`pg_trgm`, similarity
+    ≥ 0.5) to an open item's in the same project, up to three lines `similar, open: work_get(refs:["<ref>"])
+    <title>`, most similar first, within 100 columns. A hint, never a refusal and never a parameter; with nothing
+    similar, for a project, or against the item's own ancestors the result is unchanged. No new index.
+  - `work_import` and `work_move` refuse a ref whose qualified path would name two items, as `work_create` has
+    since 3.3.0: an import row names the other item and a free ref (`with that row's ref:"ga4-access-2"`); a move
+    to a new parent checks the item and everything under it, moves nothing, and names both items. A collision the
+    rows already held is left as it was and does not refuse a move. `work_update` cannot rename, so it needs none.
+  - The `web` line (`work_brief`, `work_get`), the inbox's and the calendar feed's links print a path `/r` resolves
+    to that item alone: the full ref while it does, else the shortest form that does (a project-level followup
+    beside a run of its name shared `acme/ga4-access` with it). A typed ambiguous path still shows its candidates.
+  - Attention prints the blocker finding's target (`… against run-b/ref-guard-other-paths`) and the due-soon
+    blockers, with their `work_get` call, run-qualified outside the reader's run, as its other refs already were.
 - **Take-over and resume are journalled.** A claim on an unattended item by another holder is `claim_taken_over`
   (payload `previous_holder`, `lapsed_at`; summary "… taken over from X by Y … (lease lapsed …)"); by the same
   holder it is `claim_resumed`. The journal's `claim` filter includes both.
