@@ -23,6 +23,7 @@ public static partial class ApiV1
         ["link"] = ["linked", "unlinked"],
         ["created"] = ["created"],
         ["carried"] = ["carried"],
+        ["refused"] = ["refused"],
     };
 
     /// <summary>

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Workman.Api.App.V1;
 
@@ -64,7 +65,8 @@ public sealed record JournalEventView(
     string Role,
     string Kind,
     string? Summary,
-    JsonElement Payload);
+    JsonElement Payload,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Count = null);
 
 public sealed record LastVerificationView(bool Passed, DateTimeOffset At, bool Confirmed = false);
 

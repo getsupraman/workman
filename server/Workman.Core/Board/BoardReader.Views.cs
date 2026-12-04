@@ -938,6 +938,8 @@ public sealed partial class BoardReader
             }
         }
 
+        lines.AddRange(RefusalLines(await board.RefusalsAsync(scope.Item.Id, cancellationToken)));
+
         lines.Add(string.Empty);
         lines.Add("Next: work_update / work_link to fix what this found; "
                 + "work_note(kind:\"decision\", body:\"…\") for what you are deliberately not fixing.");
@@ -998,7 +1000,7 @@ public sealed partial class BoardReader
                         + $"{Glyph.Pad(Glyph.Flat(e.ItemRef ?? Glyph.None), 6)}  "
                         + $"{Glyph.Pad(Glyph.Flat(e.Kind), 18)}  "
                         + $"{Glyph.Pad(Glyph.Flat(e.Actor), 18)}  ";
-            var row = BriefRenderer.Wrap(label, e.Summary, 9);
+            var row = BriefRenderer.Wrap(label, Summary(e), 9);
             lines.AddRange(row.Count > 0 ? row : [label.TrimEnd()]);
         }
 
@@ -1015,6 +1017,47 @@ public sealed partial class BoardReader
             : "Next: work_brief() to orient.");
 
         return string.Join("\n", lines);
+    }
+
+    /// <summary>
+    /// doc 16 §4: a <c>refused</c> event is marked as one — <c>✗</c>, the tool and its reason codes — and says how many
+    /// identical refusals it stands for when that is more than one.
+    /// </summary>
+    private static string? Summary(EventRow e)
+        => e.Kind != RefusalJournal.Kind
+            ? e.Summary
+            : $"✗ {e.Summary}" + (e.Count > 1 ? $" ×{e.Count}" : string.Empty);
+
+    /// <summary>
+    /// doc 16 §4 — the journalled refusals under the scope, counted per reason code and per tool. Not findings: each
+    /// refusal wrote nothing, and its caller was told why; this says how often closes failed, and on what.
+    /// </summary>
+    private static IEnumerable<string> RefusalLines(IReadOnlyList<RefusalTallyRow> refusals)
+    {
+        if (refusals.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return string.Empty;
+        yield return $"refusals ({refusals.Sum(r => r.Count)}) — not findings: each wrote nothing and told its caller why";
+
+        foreach (var (code, count) in refusals
+                     .SelectMany(r => r.Codes.Select(c => (Code: c, r.Count)))
+                     .GroupBy(r => r.Code)
+                     .Select(g => (g.Key, g.Sum(r => r.Count)))
+                     .OrderByDescending(g => g.Item2)
+                     .ThenBy(g => g.Key, StringComparer.Ordinal))
+        {
+            yield return $"  {Glyph.Pad(code, 24)} {count}";
+        }
+
+        yield return "  by tool: " + string.Join(", ", refusals
+            .GroupBy(r => r.Tool)
+            .Select(g => (Tool: g.Key, Count: g.Sum(r => r.Count)))
+            .OrderByDescending(g => g.Count)
+            .ThenBy(g => g.Tool, StringComparer.Ordinal)
+            .Select(g => $"{g.Tool} {g.Count}"));
     }
 
     /// <summary>UTC to the minute, the zone spelled as one letter: <c>2026-11-20 15:57Z</c>.</summary>

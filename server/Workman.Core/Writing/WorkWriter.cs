@@ -16,9 +16,19 @@ namespace Workman.Core.Writing;
 /// </summary>
 public sealed record WriteResult(string Text, bool Refused)
 {
+    /// <summary>The item a refusal reached, when it got that far; null on a refusal that never bound to one.</summary>
+    public Guid? RefusedItem { get; init; }
+
+    /// <summary>The refusal's unmet conditions as <see cref="RefusalCodes"/>, for the journal (doc 16 §4); never in <see cref="Text"/>.</summary>
+    public IReadOnlyList<string> ReasonCodes { get; init; } = [];
+
     public static WriteResult Ok(string text) => new(text, false);
 
     public static WriteResult No(string text) => new(text, true);
+
+    /// <summary>A refusal that reached <paramref name="item"/>: journalled with its codes after the refused write is gone.</summary>
+    public static WriteResult No(string text, Guid item, params IReadOnlyList<string> codes)
+        => new(text, true) { RefusedItem = item, ReasonCodes = codes };
 }
 
 /// <summary>Everything <c>work_status</c> takes besides the ref and the move.</summary>
@@ -85,9 +95,48 @@ public sealed record VerifyArg(
 /// constraints, and this layer catches the <see cref="PostgresException"/> and surfaces its message.
 /// </para>
 /// </summary>
-public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries board, Housekeeping housekeeping)
+public sealed partial class WorkWriter(
+    NpgsqlDataSource dataSource,
+    BoardQueries board,
+    Housekeeping housekeeping,
+    RefusalJournal? journal = null)
 {
     private readonly WorkmanConnections _connections = new(dataSource);
+
+    private readonly RefusalJournal _journal = journal ?? new RefusalJournal(dataSource);
+
+    /// <summary>A refusal's text and the codes of what it found unmet, before it becomes a <see cref="WriteResult"/>.</summary>
+    private sealed record Refused(string Text, IReadOnlyList<string> Codes)
+    {
+        public WriteResult For(Guid item) => WriteResult.No(Text, item, Codes);
+    }
+
+    private static Refused? Coded(string? text, params IReadOnlyList<string> codes) => text is null ? null : new(text, codes);
+
+    /// <summary>The codes of every unmet condition, once each, in the order the guard found them.</summary>
+    private static IReadOnlyList<string> CodesOf(IEnumerable<Unmet> unmet)
+        => [.. unmet.Select(u => u.Code).OfType<string>().Distinct(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// doc 16 §4: a refusal that reached an item is journalled after the refused write is gone — in a transaction of its
+    /// own, by <see cref="RefusalJournal"/>, which never throws — and the caller gets the refusal exactly as it was.
+    /// </summary>
+    private async Task<WriteResult> JournalledAsync(
+        string tool,
+        Guid workspaceId,
+        Actor actor,
+        Task<WriteResult> write,
+        CancellationToken cancellationToken)
+    {
+        var result = await write;
+
+        if (result is { Refused: true, RefusedItem: { } item, ReasonCodes.Count: > 0 })
+        {
+            await _journal.RecordAsync(workspaceId, tool, item, actor, result.ReasonCodes, cancellationToken);
+        }
+
+        return result;
+    }
 
     /// <summary>doc 07 §5 — 30 minutes unless <c>workspace.settings</c> says otherwise.</summary>
     internal const int DefaultTtlMinutes = 30;
@@ -140,13 +189,24 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
     /// behind it — an escape hatch that is hidden gets worked around, one that leaves a mark gets
     /// used honestly.
     /// </summary>
-    public async Task<WriteResult> StatusAsync(
+    public Task<WriteResult> StatusAsync(
         Guid workspaceId,
         string? reference,
         string? to,
         Actor actor,
         StatusArgs args,
         CancellationToken cancellationToken = default)
+        => JournalledAsync(
+            "work_status", workspaceId, actor, StatusCoreAsync(workspaceId, reference, to, actor, args, cancellationToken),
+            cancellationToken);
+
+    private async Task<WriteResult> StatusCoreAsync(
+        Guid workspaceId,
+        string? reference,
+        string? to,
+        Actor actor,
+        StatusArgs args,
+        CancellationToken cancellationToken)
     {
         await housekeeping.SweepAsync(workspaceId, cancellationToken);
 
@@ -167,12 +227,12 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
 
         if (BundleRefusal(scope.Ref, move, actor, args) is { } unbundled)
         {
-            return WriteResult.No(unbundled);
+            return unbundled.For(scope.Id);
         }
 
         if (DelegationRefusal(scope.Ref, move, actor, args) is { } undelegated)
         {
-            return WriteResult.No(undelegated);
+            return WriteResult.No(undelegated, scope.Id, RefusalCodes.DelegationRefused);
         }
 
         await using var tenant = await _connections.TenantAsync(cancellationToken);
@@ -188,7 +248,11 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
         {
             await transaction.RollbackAsync(cancellationToken);
             return WriteResult.No(
-                await SchemaRefusalAsync(connection, item, to!, actor, args, refused, cancellationToken));
+                await SchemaRefusalAsync(connection, item, to!, actor, args, refused, cancellationToken),
+                item.Id,
+                refused.ConstraintName is "claim_one_live_per_item" or "claim_one_writer_per_tree" or "claim_one_session_per_tree"
+                    ? RefusalCodes.ClaimHeld
+                    : RefusalCodes.Constraint);
         }
     }
 
@@ -197,7 +261,7 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
     /// a worker never closes (its <c>work_verify</c> is its route), and the verification carries what
     /// <c>work_verify</c> would need — the command, the line it printed and whether it passed.
     /// </summary>
-    private static string? BundleRefusal(string reference, Move move, Actor actor, StatusArgs args)
+    private static Refused? BundleRefusal(string reference, Move move, Actor actor, StatusArgs args)
     {
         if (!args.Bundled)
         {
@@ -206,22 +270,24 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
 
         if (move != Move.Done)
         {
-            return Refusal.Blocked(
+            return Coded(Refusal.Blocked(
                 $"work_status({reference} → {Transitions.Name(move)}) with verify or criteria.",
                 "verify and criteria only travel with to:\"done\" — they are the evidence of the close",
                 $"work_status(ref:\"{reference}\", to:\"{Transitions.Name(move)}\") without them",
                 $"work_verify(ref:\"{reference}\", command:\"…\", result_line:\"…\") or "
-                + $"work_update(ref:\"{reference}\", criteria:[…]) to record evidence on its own");
+                + $"work_update(ref:\"{reference}\", criteria:[…]) to record evidence on its own"),
+                RefusalCodes.EvidenceWithoutDone);
         }
 
         if (actor.Role == ActorRole.Worker)
         {
-            return Refusal.Blocked(
+            return Coded(Refusal.Blocked(
                 $"work_status({reference} → done) with verify from a worker.",
                 "a worker cannot close: its evidence is recorded as a worker's and closing is the "
                 + "orchestrator's call",
                 $"work_verify(ref:\"{reference}\", command:\"…\", result_line:\"…\") then "
-                + $"work_report(ref:\"{reference}\", status:\"done\", …) and hand back");
+                + $"work_report(ref:\"{reference}\", status:\"done\", …) and hand back"),
+                RefusalCodes.WorkerClose);
         }
 
         var unmet = new List<Unmet>();
@@ -235,7 +301,7 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
                 shaped.Command, shaped.ResultLine, shaped.Passed is not null, shaped.Reason, shaped.By, bundled: true)
                 is { } misshapen)
         {
-            return misshapen;
+            return Coded(misshapen, RefusalCodes.BasisInvalid);
         }
 
         if (args.Verify is { Inheritance: true } or { Substitution: true, Passed: not null })
@@ -245,7 +311,7 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
 
         if (args.Verify is { Confirmation: true } confirmation)
         {
-            return ConfirmationShapeRefusal(
+            return Coded(ConfirmationShapeRefusal(
                 $"work_status({reference} → done) with an incomplete confirmation. Nothing was written.",
                 $"work_status(ref:\"{reference}\", to:\"done\", verify:{{confirmed_by:\"<person>\", quote:\"<their words>\"}}, …)",
                 actor,
@@ -253,7 +319,8 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
                 confirmation.Quote,
                 confirmation.Command,
                 confirmation.ResultLine,
-                confirmation.Passed is not null);
+                confirmation.Passed is not null),
+                RefusalCodes.ConfirmationIncomplete);
         }
 
         if (args.Verify is { } verify)
@@ -278,7 +345,9 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
 
         return unmet.Count == 0
             ? null
-            : Refusal.Blocked($"work_status({reference} → done) with an incomplete verify. Nothing was written.", unmet);
+            : Coded(
+                Refusal.Blocked($"work_status({reference} → done) with an incomplete verify. Nothing was written.", unmet),
+                RefusalCodes.VerifyIncomplete);
     }
 
     /// <summary>
@@ -299,7 +368,10 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
 
         if (verify.Passed is false)
         {
-            unmet.Add(new Unmet($"the verification in this call did not pass: \"{Glyph.Flat(verify.ResultLine)}\"", route));
+            unmet.Add(new Unmet($"the verification in this call did not pass: \"{Glyph.Flat(verify.ResultLine)}\"", route)
+            {
+                Code = RefusalCodes.VerificationRed,
+            });
         }
 
         // A substitute says so instead (doc 16 §3): only a planned run must be this item's verify_cmd.
@@ -310,7 +382,7 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
             unmet.Add(new Unmet(
                 $"the verification in this call ran \"{Glyph.Flat(verify.Command)}\", not this item's "
                 + $"verify_cmd \"{Glyph.Flat(expected)}\"",
-                route));
+                route) { Code = RefusalCodes.VerificationMismatch });
         }
 
         return unmet;
@@ -321,7 +393,7 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
     /// take, inside the move's transaction and before its guard. A refusal from here returns before
     /// the commit, so the transaction rolls back with nothing written.
     /// </summary>
-    private async Task<string?> WriteBundleAsync(
+    private async Task<Refused?> WriteBundleAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         ItemRow item,
@@ -335,7 +407,7 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
                 connection, transaction, item, criteria, cancellationToken, "work_status");
             if (unwritable is not null)
             {
-                return unwritable;
+                return Coded(unwritable, RefusalCodes.CriteriaUnwritable);
             }
 
             await connection.ExecuteAsync(new CommandDefinition(
@@ -357,7 +429,7 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
         {
             if (ConfirmableRefusal(item, "work_status") is { } unconfirmable)
             {
-                return unconfirmable;
+                return Coded(unconfirmable, RefusalCodes.NotConfirmable);
             }
 
             await RecordConfirmationAsync(
@@ -368,12 +440,12 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
             var (source, unresolved) = await ResolveAsync(item.WorkspaceId, inheritance.By, cancellationToken);
             if (source is null)
             {
-                return unresolved;
+                return Coded(unresolved, RefusalCodes.SourceUnknown);
             }
 
             if (await InheritanceRefusalAsync(connection, transaction, item, source, "work_status", cancellationToken) is { } refused)
             {
-                return refused;
+                return Coded(refused, RefusalCodes.InheritanceUnmet);
             }
 
             await RecordInheritanceAsync(
@@ -432,7 +504,12 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
         var started = item.StartedAt is not null;
         if (!Transitions.Legal(item.Status, move, item.Kind, started, args.Bundled))
         {
-            return WriteResult.No(Transitions.Refuse(item.Ref, item.Status, move, item.Kind, started));
+            return WriteResult.No(
+                Transitions.Refuse(item.Ref, item.Status, move, item.Kind, started),
+                item.Id,
+                move == Move.Superseded ? RefusalCodes.SupersededDirect
+                : Transitions.IsTerminal(item.Status) ? RefusalCodes.Terminal
+                : RefusalCodes.IllegalMove);
         }
 
         if (move == Move.Deferred)
@@ -446,7 +523,7 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
             if (holder is null)
             {
                 await transaction.RollbackAsync(cancellationToken);
-                return WriteResult.No(unheld!);
+                return WriteResult.No(unheld!, item.Id, RefusalCodes.HolderUnknown);
             }
 
             args = args with { Holder = holder };
@@ -455,7 +532,7 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
         if (await WriteBundleAsync(connection, transaction, item, actor, args, cancellationToken) is { } unwritable)
         {
             await transaction.RollbackAsync(cancellationToken);
-            return WriteResult.No(unwritable);
+            return unwritable.For(item.Id);
         }
 
         var carried = move == Move.Done && item.Kind == "run"
@@ -466,7 +543,7 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
         if (refusal is not null)
         {
             await transaction.RollbackAsync(cancellationToken);
-            return WriteResult.No(refusal);
+            return refusal.For(item.Id);
         }
 
         var forced = await ForcedAsync(connection, transaction, item, move, args, cancellationToken);
@@ -626,7 +703,7 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
     /// doc 07 §2's per-row guards, plus §3's five. Everything that can refuse does so here, before
     /// anything is written, and each returns the whole refusal rather than the first line of it.
     /// </summary>
-    private async Task<string?> GuardAsync(
+    private async Task<Refused?> GuardAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         ItemRow item,
@@ -638,25 +715,28 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
         switch (move)
         {
             case Move.Ready:
-                return await ReadyRefusalAsync(connection, transaction, item, cancellationToken);
+                return Coded(await ReadyRefusalAsync(connection, transaction, item, cancellationToken), RefusalCodes.NotReady);
 
             case Move.InProgress:
-                return await ClaimRefusalAsync(connection, transaction, item, actor, args, cancellationToken);
+                return Coded(
+                    await ClaimRefusalAsync(connection, transaction, item, actor, args, cancellationToken), RefusalCodes.ClaimHeld);
 
             case Move.Blocked when string.IsNullOrWhiteSpace(args.Reason):
-                return Refusal.Blocked(
+                return Coded(Refusal.Blocked(
                     $"work_status({item.Ref} → blocked) without a reason.",
                     "a block nobody can read is the 84.5% failure in miniature — the next agent has "
                     + "to rediscover what stopped this",
-                    $"work_status(ref:\"{item.Ref}\", to:\"blocked\", reason:\"…\")");
+                    $"work_status(ref:\"{item.Ref}\", to:\"blocked\", reason:\"…\")"),
+                    RefusalCodes.ReasonMissing);
 
             case Move.Cancelled when string.IsNullOrWhiteSpace(args.Reason):
-                return Refusal.Blocked(
+                return Coded(Refusal.Blocked(
                     $"work_status({item.Ref} → cancelled) without a reason.",
                     "cancelling is terminal and cannot be undone — the reason is the whole record of it",
                     $"work_status(ref:\"{item.Ref}\", to:\"cancelled\", reason:\"…\")",
                     $"work_status(ref:\"{item.Ref}\", to:\"deferred\", target:\"backlog\", reason:\"…\") "
-                    + "if the work still needs doing, just not here");
+                    + "if the work still needs doing, just not here"),
+                    RefusalCodes.ReasonMissing);
 
             case Move.Done:
                 return await DoneRefusalAsync(connection, transaction, item, args, cancellationToken);
@@ -666,7 +746,7 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
         }
     }
 
-    private async Task<string?> DoneRefusalAsync(
+    private async Task<Refused?> DoneRefusalAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         ItemRow item,
@@ -685,7 +765,10 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
                 .. unmet,
                 new Unmet(
                     "a question closes with its answer, and none was given",
-                    $"work_status(ref:\"{item.Ref}\", to:\"done\", reason:\"<the answer>\")"),
+                    $"work_status(ref:\"{item.Ref}\", to:\"done\", reason:\"<the answer>\")")
+                {
+                    Code = RefusalCodes.AnswerMissing,
+                },
             ];
         }
 
@@ -701,15 +784,16 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
 
         if (!args.Force)
         {
-            return Refusal.Transition(item.Ref, "done", unmet);
+            return new Refused(Refusal.Transition(item.Ref, "done", unmet), CodesOf(unmet));
         }
 
         return string.IsNullOrWhiteSpace(args.Reason)
-            ? Refusal.Blocked(
+            ? Coded(Refusal.Blocked(
                 $"work_status({item.Ref} → done, force:true) without a reason.",
                 $"force writes a forced_transition over {unmet.Count} unmet condition(s) and work_audit "
                 + "lists it permanently — the reason is what will be read there",
-                $"work_status(ref:\"{item.Ref}\", to:\"done\", force:true, reason:\"…\")")
+                $"work_status(ref:\"{item.Ref}\", to:\"done\", force:true, reason:\"…\")"),
+                RefusalCodes.ForceReasonMissing)
             : null;
     }
 
@@ -720,7 +804,10 @@ public sealed partial class WorkWriter(NpgsqlDataSource dataSource, BoardQueries
     private static Unmet WaitUnmet(string reference)
         => new(
             "a wait closes with what arrived, and no reason was given",
-            $"work_status(ref:\"{reference}\", to:\"done\", reason:\"<what arrived>\")");
+            $"work_status(ref:\"{reference}\", to:\"done\", reason:\"<what arrived>\")")
+        {
+            Code = RefusalCodes.ArrivalMissing,
+        };
 
     /// <summary>A wait closed with what arrived, which is journalled as an <c>observation</c> note on it.</summary>
     private static bool Arrived(ItemRow item, ItemStatus status, string? text)

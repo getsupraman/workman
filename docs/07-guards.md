@@ -177,8 +177,15 @@ load agents reached for `force` instead. `verify` and `criteria` bundle those wr
 - **One transaction, guard last.** The ticks go through `work_update`'s criterion code (an unknown id
   refuses the call), the verification through `work_verify`'s insert with `run_by` from the token
   (`Actor.RunnerFor`), and only then does §3 run, on the result. Without the bundle nothing changes.
-- **A refusal writes nothing**: no verification, no tick, no event. It lists every unmet condition at
-  once, as above. (Planned: a separate `refused` journal event — [16-observations.md](16-observations.md) §4.)
+- **A refusal writes nothing of the change**: no verification, no tick, no status, no other event. It lists
+  every unmet condition at once, as above. What *is* written, after the refused transaction has rolled back and
+  in a transaction of its own, is one minimal `refused` event: the tool, the item, the actor, role and session,
+  and the reason codes (one per unmet condition, e.g. `criteria_unchecked`, `verification_missing`) — never a
+  copy of the arguments. An identical refusal (same actor, item, tool and codes) within 10 minutes of the first
+  counts on that event's `refusal_tally` instead of adding one; the journal stays append-only. Journalling never
+  changes the refusal the caller gets, and a failure to journal is logged, not retried
+  ([16-observations.md](16-observations.md) §4). The same holds for `work_verify` and `work_update` refusals
+  that reached an item; one whose ref or move never bound is not journalled.
 - **Two more conditions, for the bundle's own run.** `verify.passed:false`, or a `verify.command` other
   than the item's `verify_cmd`, refuses the close even when an older green orchestrator run exists:
   the run in this call is the evidence of this close. `command`, `result_line` and `passed` are

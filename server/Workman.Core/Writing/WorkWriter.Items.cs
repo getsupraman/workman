@@ -56,7 +56,9 @@ public sealed partial class WorkWriter
                 + "is not expressible — target: says where the work actually goes",
                 $"work_status(ref:\"{item.Ref}\", to:\"deferred\", target:\"backlog\", reason:\"…\")",
                 $"work_status(ref:\"{item.Ref}\", to:\"deferred\", target:\"<a phase or run ref>\", "
-                + "reason:\"…\")"));
+                + "reason:\"…\")"),
+                item.Id,
+                RefusalCodes.TargetMissing);
         }
 
         if (string.IsNullOrWhiteSpace(args.Reason))
@@ -65,7 +67,9 @@ public sealed partial class WorkWriter
                 $"work_status({item.Ref} → deferred) without a reason.",
                 "the reason is what tells whoever picks the new item up why it was not done here",
                 $"work_status(ref:\"{item.Ref}\", to:\"deferred\", target:\"{args.Target}\", "
-                + "reason:\"…\")"));
+                + "reason:\"…\")"),
+                item.Id,
+                RefusalCodes.ReasonMissing);
         }
 
         var parent = await TargetAsync(connection, transaction, item, args.Target, cancellationToken);
@@ -75,7 +79,9 @@ public sealed partial class WorkWriter
                 $"work_status({item.Ref} → deferred, target:\"{args.Target}\") — no item has that ref.",
                 "target: is a ref this server knows, or the literal \"backlog\"",
                 $"work_status(ref:\"{item.Ref}\", to:\"deferred\", target:\"backlog\", reason:\"…\")",
-                "work_tree() to see every ref that exists"));
+                "work_tree() to see every ref that exists"),
+                item.Id,
+                RefusalCodes.TargetUnknown);
         }
 
         var carried = new NewRow(

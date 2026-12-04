@@ -9,7 +9,8 @@ import { CheckIcon } from '../icons.tsx'
 import { pathCrumbs } from '../nav.ts'
 import { withoutCancelled } from '../plan.ts'
 import { dateChips } from '../dates.ts'
-import { CancelledToggle, CopyRef, Dot, Pill } from '../ui.tsx'
+import { CancelledToggle, CopyRef, Dot, FoldToggle, Pill } from '../ui.tsx'
+import { foldRefused } from '../lists.ts'
 import { EventLine } from './Activity.tsx'
 import { PromptActions } from './Prompts.tsx'
 
@@ -38,6 +39,8 @@ export default function Detail(props: Props) {
   const s = () => state(pageInput(p()))
   const open = () => !CLOSED.has(p().item.status)
   const notes = () => [...p().notes].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const [refusals, setRefusals] = createSignal(false)
+  const events = () => foldRefused(p().events, refusals())
 
   const commit = () =>
     [...p().artifacts].filter((a) => a.kind === 'commit').sort((a, b) => b.at.localeCompare(a.at))[0]?.value
@@ -161,9 +164,15 @@ export default function Detail(props: Props) {
             </For>
           </Match>
           <Match when={props.tab === 'activity'}>
-            <For each={[...p().events].reverse()} fallback={<div class="empty bare">No events recorded.</div>}>
+            <For each={[...events().shown].reverse()} fallback={<div class="empty bare">No events recorded.</div>}>
               {(event) => <EventLine event={event} withRef={event.item?.id !== p().item.id} />}
             </For>
+            <FoldToggle
+              count={events().count}
+              shown={refusals()}
+              noun="refusals"
+              onToggle={() => setRefusals(!refusals())}
+            />
             <Show when={p().eventsHasMore}>
               <p class="more">
                 The newest {p().events.length} are shown. The rest are in <A href="/activity">Activity</A>.

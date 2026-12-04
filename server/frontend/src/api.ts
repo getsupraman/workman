@@ -91,6 +91,8 @@ export type JournalEvent = {
   role: string
   kind: string
   summary: string | null
+  /** On a `refused` event only: how many identical refusals it stands for (doc 16 §4). */
+  count?: number
 }
 
 /**

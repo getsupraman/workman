@@ -626,8 +626,10 @@ public sealed partial class ApiQueries(NpgsqlDataSource dataSource)
                     e.kind         AS "Kind",
                     e.summary      AS "Summary",
                     e.payload::text AS "Payload",
-                    e.session_id   AS "SessionId"
+                    e.session_id   AS "SessionId",
+                    rt.count       AS "Count"
              FROM   event e
+             LEFT   JOIN refusal_tally rt ON rt.event_seq = e.seq
              WHERE  e.workspace_id = @workspace
                AND  e.seq > @since
                AND  (@before IS NULL OR e.seq < @before)

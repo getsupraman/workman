@@ -333,7 +333,7 @@ public sealed class OneCallCloseTests(PostgresFixture fixture)
             .OrderBy(c => c.Seq)
             .Select(c => $"c{c.Seq}:{c.Checked}:{c.Evidence}")
             .ToListAsync(Ct);
-        var events = await db.Events.CountAsync(e => e.ItemId == world.TaskId, Ct);
+        var events = await db.Events.CountAsync(e => e.ItemId == world.TaskId && e.Kind != "refused", Ct);
         var artifacts = await db.Artifacts.CountAsync(a => a.ItemId == world.TaskId, Ct);
         var item = await db.Items.FirstAsync(i => i.Id == world.TaskId, Ct);
 

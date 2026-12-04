@@ -201,7 +201,8 @@ public sealed record EventDetail(
     string Kind,
     string? Summary,
     string Payload,
-    Guid? SessionId);
+    Guid? SessionId,
+    int? Count = null);
 
 /// <summary>An inbox candidate the attention queries do not already produce.</summary>
 public sealed record WaitingRow(Guid Id, DateTimeOffset Since);

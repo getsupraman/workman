@@ -146,7 +146,9 @@ record.
   own transaction: the tool, the target ref, the actor, session and role, and the reason codes (one per
   unmet condition). **No copy of the payload** — no command, no quote, no text the caller sent.
 - **Identical refusals collapse.** The same actor, the same item, the same tool and the same reason
-  codes within a short window update one event's count and last time instead of writing another.
+  codes within a short window (10 minutes from the first) update one event's count and last time instead of
+  writing another. The count lives beside the event, in `refusal_tally` (doc 02 §12d): the event stays
+  append-only like every other, and the tally is a counter keyed by its seq.
 - **Shown** in `work_history` (marked as a refusal, with its count) and as counts per reason code in
   `work_audit`. **Not** in attention: a refusal already told its caller everything.
 

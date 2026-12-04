@@ -135,12 +135,42 @@ export function OnceLink(props: { url: string; children: JSX.Element; onDismiss:
 }
 
 /** The quiet link that shows or hides cancelled work; `href` is the page with the flag flipped. */
+/**
+ * "Show 3 cancelled" / "Hide 3 cancelled": rows folded out of a list, and the switch that brings them back. A link
+ * when the state lives in the URL (`href`), else a button (`onToggle`). Nothing when nothing is folded.
+ */
+export const FoldToggle = (props: {
+  count: number
+  shown: boolean
+  noun: string
+  href?: string
+  onToggle?: () => void
+  class?: string
+}) => {
+  const cls = () => `toggle-cancelled${props.class ? ` ${props.class}` : ''}`
+  const text = () => `${props.shown ? 'Hide' : 'Show'} ${props.count} ${props.noun}`
+  return (
+    <Show when={props.count > 0}>
+      <Show
+        when={props.href}
+        fallback={
+          <button type="button" class={cls()} onClick={() => props.onToggle?.()}>
+            {text()}
+          </button>
+        }
+      >
+        {(href) => (
+          <A class={cls()} href={href()} noScroll>
+            {text()}
+          </A>
+        )}
+      </Show>
+    </Show>
+  )
+}
+
 export const CancelledToggle = (props: { count: number; shown: boolean; href: string; class?: string }) => (
-  <Show when={props.count > 0}>
-    <A class={`toggle-cancelled${props.class ? ` ${props.class}` : ''}`} href={props.href} noScroll>
-      {props.shown ? `Hide ${props.count} cancelled` : `Show ${props.count} cancelled`}
-    </A>
-  </Show>
+  <FoldToggle count={props.count} shown={props.shown} href={props.href} class={props.class} noun="cancelled" />
 )
 
 type TipContent = { title: string; sub: string }

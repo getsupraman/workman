@@ -23,6 +23,18 @@ export function activityDays(events: readonly JournalEvent[]): Day[] {
 
 export const eventRow = (event: Pick<JournalEvent, 'seq'>): string => `ev:${event.seq}`
 
+/** doc 16 §4: a journalled refusal — shown as one, and folded out of a list until asked for. */
+export const isRefused = (event: Pick<JournalEvent, 'kind'>): boolean => event.kind === 'refused'
+
+/** The events to draw, and how many refusals the fold holds. */
+export function foldRefused<T extends Pick<JournalEvent, 'kind'>>(events: readonly T[], shown: boolean): { shown: T[]; count: number } {
+  const kept = events.filter((e) => !isRefused(e))
+  return { shown: shown ? [...events] : kept, count: events.length - kept.length }
+}
+
+/** `×3` after a refusal counted three times; nothing for one. */
+export const refusedCount = (event: Pick<JournalEvent, 'count'>): string => ((event.count ?? 1) > 1 ? ` ×${event.count}` : '')
+
 /** Activity: the events that link to an item, as drawn — newest day first. */
 export const activityOrder = (days: readonly Day[]): string[] =>
   days.flatMap((d) => d.events.filter((e) => e.item !== null).map(eventRow))

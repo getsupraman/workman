@@ -8,6 +8,9 @@ namespace Workman.Core.Rendering;
 public sealed record Unmet(string Problem, IReadOnlyList<string> Routes)
 {
     public Unmet(string problem, string route) : this(problem, [route]) { }
+
+    /// <summary>The condition's stable short code, which the refusal journal records instead of the text (doc 16 §4).</summary>
+    public string? Code { get; init; }
 }
 
 /// <summary>

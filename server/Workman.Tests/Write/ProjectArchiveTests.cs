@@ -66,7 +66,7 @@ public sealed class ProjectArchiveTests(PostgresFixture fixture)
         Assert.True(refused.Refused);
         RefusalShape.SelfCorrecting(refused.Text);
         Assert.Contains("only a project is archived", refused.Text, StringComparison.Ordinal);
-        Assert.Empty(await WriteSeed.EventKindsAsync(world));
+        Assert.Equal(["refused"], await WriteSeed.EventKindsAsync(world));
     }
 
     [Fact]

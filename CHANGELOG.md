@@ -47,6 +47,17 @@ All notable changes to the Workman server and the `workman` plugin are recorded 
   counted as a planned pass (`/bars` `proof` false, `deviation` set). Migration `20261204090000_TypedEvidence`,
   additive: `verification.basis` (default `planned`), `reason`, `inherited_from`, their check constraints, and a
   backfill (a row with `confirmed_by` is `confirmed`, every other `planned`).
+- **Refusals journalled (doc 16 §4).** A refused write still writes nothing of the change; after it rolls back, a
+  `work_status`, `work_verify` or `work_update` refusal that reached an item writes one minimal `refused` event in
+  its own transaction: the tool, the item, actor, role and session, and stable reason codes, one per unmet condition
+  (`criteria_unchecked`, `verification_missing`, `illegal_move`, `revision_conflict`, …) — never a copy of the
+  arguments. An identical refusal (same actor, item, tool and codes) within 10 minutes of the first is counted on it
+  instead of adding a row. A failure to journal is logged and never changes the refusal returned. `work_history`
+  prints such a row as `✗ <tool>: <codes>`, with `×N` when counted; `work_audit` adds a `refusals (N)` block, per
+  reason code and per tool, outside its findings. Not in attention, the inbox or the honesty counts. `/api/v1/journal`
+  gains the `refused` kind filter and a `count` on refused events; the dashboard's Activity and item Activity tab
+  fold refusals behind a toggle. Migration `20261204120000_RefusalTally`, additive: `refusal_tally (event_seq,
+  workspace_id, count, last_at)`, a tenant table — the journal stays append-only.
 
 ## [3.3.0] — 2026-11-21
 

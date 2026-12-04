@@ -166,7 +166,8 @@ internal sealed class V1Book(ApiQueries api, BoardQueries board)
             V1Text.Snake(e.Role),
             e.Kind,
             e.Summary,
-            Json(e.Payload) ?? Json("{}")!.Value))];
+            Json(e.Payload) ?? Json("{}")!.Value,
+            e.Count))];
     }
 
     public static JsonElement? Json(string? text)

@@ -557,7 +557,7 @@ public sealed class EvidenceBasisTests(PostgresFixture fixture)
     {
         await using var db = fixture.NewContext();
         var verifications = await db.Verifications.CountAsync(v => v.ItemId == world.TaskId, Ct);
-        var events = await db.Events.CountAsync(e => e.ItemId == world.TaskId, Ct);
+        var events = await db.Events.CountAsync(e => e.ItemId == world.TaskId && e.Kind != "refused", Ct);
         var item = await db.Items.FirstAsync(i => i.Id == world.TaskId, Ct);
         return $"v={verifications} e={events} s={item.Status} r={item.Revision} cmd={item.VerifyCmd}";
     }

@@ -293,7 +293,8 @@ Claim   = { "item": ItemRef, "run": ItemRef, "session": Session | null, "agent":
           // Every Claim carries it: overview workingNow, board rows, the item page, /sessions.
           // claimedBy: who claimed it for the holding session (work_status for_session, doc 11), else null.
 JournalEvent = { "seq": 1, "at": "…", "item": ItemRef | null, "run": ItemRef | null, "session": Session | null,
-                 "actor": "controller", "role": "controller", "kind": "…", "summary": "…", "payload": { } }
+                 "actor": "controller", "role": "controller", "kind": "…", "summary": "…", "payload": { },
+                 "count": 3 }                  // on a "refused" event only: identical refusals counted on it (doc 16 §4)
 ```
 
 **Dates** (deadlines/6, additive) — every board row and the item page carry an item's dates (doc 02 §3 "Dates"):
@@ -522,7 +523,8 @@ project, its rows taken project by project as before: the number of SQL commands
 
 ### `GET /api/v1/journal?scope={id}&since={seq}&before={seq}&limit=&kinds=`
 Ascending by seq. `kinds` comma-separated:
-`transition,verification,report,finding,note,claim,link,created,carried`.
+`transition,verification,report,finding,note,claim,link,created,carried,refused`. `refused` is a journalled refusal
+(doc 16 §4): its `payload` is `{tool, codes}` and it carries `count`, how many identical refusals it stands for.
 ```jsonc
 { "asOf": "…", "seq": 1234, "cursor": 1234, "hasMore": false, "events": [JournalEvent] }
 ```

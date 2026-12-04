@@ -29,7 +29,7 @@ public sealed partial class WorkWriter
     /// it can never satisfy its own item's <c>done</c> guard (doc 07 §3 condition 2).
     /// </para>
     /// </summary>
-    public async Task<WriteResult> VerifyAsync(
+    public Task<WriteResult> VerifyAsync(
         Guid workspaceId,
         string? reference,
         Actor actor,
@@ -43,7 +43,34 @@ public sealed partial class WorkWriter
         string? basis = null,
         string? reason = null,
         string? by = null)
+        => JournalledAsync(
+            "work_verify",
+            workspaceId,
+            actor,
+            VerifyAsync(
+                new VerifyCall(workspaceId, reference, actor, command, resultLine, passed, runBy, counts, redCheck, basis, reason, by),
+                cancellationToken),
+            cancellationToken);
+
+    /// <summary><see cref="VerifyAsync(Guid, string?, Actor, string?, string?, bool, string?, string?, string?, CancellationToken, string?, string?, string?)"/>'s arguments, for the write its journalling wraps.</summary>
+    private sealed record VerifyCall(
+        Guid WorkspaceId,
+        string? Reference,
+        Actor Actor,
+        string? Command,
+        string? ResultLine,
+        bool Passed,
+        string? RunBy,
+        string? Counts,
+        string? RedCheck,
+        string? Basis,
+        string? Reason,
+        string? By);
+
+    private async Task<WriteResult> VerifyAsync(VerifyCall call, CancellationToken cancellationToken)
     {
+        var (workspaceId, reference, actor, command, resultLine, passed, runBy, counts, redCheck, basis, reason, by) = call;
+
         var (scope, unresolved) = await ResolveAsync(workspaceId, reference, cancellationToken);
         if (scope is null)
         {
@@ -54,7 +81,7 @@ public sealed partial class WorkWriter
                 $"work_verify({scope.Ref})", scope.Ref, actor, basis, confirmationGiven: false, command, resultLine,
                 passedGiven: true, reason, by, bundled: false) is { } misshapen)
         {
-            return WriteResult.No(misshapen);
+            return WriteResult.No(misshapen, scope.Id, RefusalCodes.BasisInvalid);
         }
 
         var kind = ParseBasis(basis) ?? EvidenceBasis.Planned;
@@ -66,7 +93,7 @@ public sealed partial class WorkWriter
 
         if (kind == EvidenceBasis.Confirmed)
         {
-            return await ConfirmAsync(
+            return await ConfirmCoreAsync(
                 workspaceId, reference, actor, null, null, command, resultLine, passedGiven: false, cancellationToken);
         }
 
@@ -77,7 +104,9 @@ public sealed partial class WorkWriter
                 "result_line is the line the command actually printed — \"Passed! 187/187\" — because "
                 + "an exit code at the end of a pipe belongs to the last command in it, not to the suite",
                 $"work_verify(ref:\"{scope.Ref}\", command:\"…\", result_line:\"Passed! 187/187\", "
-                + "run_by:\"orchestrator\")"));
+                + "run_by:\"orchestrator\")"),
+                scope.Id,
+                RefusalCodes.ResultLineMissing);
         }
 
         await using var tenant = await _connections.TenantAsync(cancellationToken);
@@ -139,7 +168,7 @@ public sealed partial class WorkWriter
     /// with a command's run, recorded by a worker (C344), or aimed at an item whose real, non-manual
     /// <c>verify_cmd</c> is the check: a person's word does not stand in for a command that can be run.
     /// </summary>
-    public async Task<WriteResult> ConfirmAsync(
+    public Task<WriteResult> ConfirmAsync(
         Guid workspaceId,
         string? reference,
         Actor actor,
@@ -149,6 +178,28 @@ public sealed partial class WorkWriter
         string? resultLine = null,
         bool passedGiven = false,
         CancellationToken cancellationToken = default,
+        string? basis = null,
+        string? reason = null,
+        string? by = null)
+        => JournalledAsync(
+            "work_verify",
+            workspaceId,
+            actor,
+            ConfirmCoreAsync(
+                workspaceId, reference, actor, confirmedBy, quote, command, resultLine, passedGiven, cancellationToken, basis,
+                reason, by),
+            cancellationToken);
+
+    private async Task<WriteResult> ConfirmCoreAsync(
+        Guid workspaceId,
+        string? reference,
+        Actor actor,
+        string? confirmedBy,
+        string? quote,
+        string? command,
+        string? resultLine,
+        bool passedGiven,
+        CancellationToken cancellationToken,
         string? basis = null,
         string? reason = null,
         string? by = null)
@@ -163,7 +214,7 @@ public sealed partial class WorkWriter
                 $"work_verify({scope.Ref})", scope.Ref, actor, basis, confirmationGiven: true, command, resultLine,
                 passedGiven, reason, by, bundled: false) is { } misshapen)
         {
-            return WriteResult.No(misshapen);
+            return WriteResult.No(misshapen, scope.Id, RefusalCodes.BasisInvalid);
         }
 
         if (ConfirmationShapeRefusal(
@@ -176,7 +227,7 @@ public sealed partial class WorkWriter
                 resultLine,
                 passedGiven) is { } malformed)
         {
-            return WriteResult.No(malformed);
+            return WriteResult.No(malformed, scope.Id, RefusalCodes.ConfirmationIncomplete);
         }
 
         await using var tenant = await _connections.TenantAsync(cancellationToken);
@@ -186,7 +237,7 @@ public sealed partial class WorkWriter
 
         if (ConfirmableRefusal(item, "work_verify") is { } unconfirmable)
         {
-            return WriteResult.No(unconfirmable);
+            return WriteResult.No(unconfirmable, item.Id, RefusalCodes.NotConfirmable);
         }
 
         await RecordConfirmationAsync(connection, transaction, item, actor, confirmedBy!, quote!, cancellationToken);
@@ -221,7 +272,7 @@ public sealed partial class WorkWriter
         var (source, unresolved) = await ResolveAsync(workspaceId, by, cancellationToken);
         if (source is null)
         {
-            return WriteResult.No(unresolved!);
+            return WriteResult.No(unresolved!, scope.Id, RefusalCodes.SourceUnknown);
         }
 
         await using var tenant = await _connections.TenantAsync(cancellationToken);
@@ -231,7 +282,7 @@ public sealed partial class WorkWriter
 
         if (await InheritanceRefusalAsync(connection, transaction, item, source, "work_verify", cancellationToken) is { } refused)
         {
-            return WriteResult.No(refused);
+            return WriteResult.No(refused, item.Id, RefusalCodes.InheritanceUnmet);
         }
 
         var shown = source.QualifiedRef ?? source.Ref;

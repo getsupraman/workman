@@ -1068,6 +1068,23 @@ it (`CalendarFeedStore`). A tenant table (§15), listed in `TenantTables` throug
 The feed holds no project: what it lists is read **as its user**, at request time, through the tenant path
 (§15b), so a project the user cannot see has no event in it and a membership removed is gone from the next poll.
 
+### 12d. Refusal tally — `refusal_tally`
+
+```sql
+CREATE TABLE refusal_tally (           -- ops-feedback/4, migration RefusalTally (raw SQL, not in the EF model)
+  event_seq    bigint PRIMARY KEY REFERENCES event (seq) ON DELETE CASCADE,
+  workspace_id uuid NOT NULL REFERENCES workspace (id) ON DELETE CASCADE,
+  count        integer NOT NULL DEFAULT 1 CHECK (count >= 1),
+  last_at      timestamptz NOT NULL DEFAULT now()
+);
+```
+
+The counter beside a `refused` event (doc 16 §4). The event itself is written once and never updated — the journal
+stays append-only (§11); an identical refusal (same actor, item, tool and reason codes) within
+`RefusalJournal.WindowMinutes` (10) of the event's `at` raises `count` and `last_at` here instead of adding an event.
+Written by `RefusalJournal` only, in its own transaction after the refused write rolled back. A tenant table (§15),
+listed in `TenantTables` through `RefusalTally.Direct`.
+
 ---
 
 ## 13. Views the server leans on
@@ -1178,7 +1195,7 @@ image is one.
 
 | policy | tables |
 |---|---|
-| its own column, `workspace_id = tenant` | `item`, `item_link`, `doc`, `event`, `assumption`, `constraint_rule`, `note`, `verification`, `project_repo`, `agent_token`, `agent_session`, `import_record`, `tenant_membership`, `user_link` (a reset link has no workspace, so no tenant sees it), `project_member` (m58, created with its policy by its own migration), `claim` (its `key_workspace_id`, migration `ClaimWorkspacePolicy`; a write must also name an item of the tenant), `calendar_feed` (§12c, created with its policy by its own migration) |
+| its own column, `workspace_id = tenant` | `item`, `item_link`, `doc`, `event`, `assumption`, `constraint_rule`, `note`, `verification`, `project_repo`, `agent_token`, `agent_session`, `import_record`, `tenant_membership`, `user_link` (a reset link has no workspace, so no tenant sees it), `project_member` (m58, created with its policy by its own migration), `claim` (its `key_workspace_id`, migration `ClaimWorkspacePolicy`; a write must also name an item of the tenant), `calendar_feed` (§12c, created with its policy by its own migration), `refusal_tally` (§12d, likewise) |
 | its own id, `id = tenant` | `workspace` |
 | its parent `item` is the tenant's | `item_criterion`, `attempt`, `artifact`, `project_config`, `run_config` |
 | through two parents | `report` (→ `attempt` → `item`), `doc_block` (→ `doc`), `doc_block_revision` (→ `doc_block` → `doc`) |
@@ -1353,7 +1370,7 @@ tables (migrations `ProjectAccess`, then `ProjectAccessSeq`, which rewrote its p
 | its item is visible — `EXISTS (SELECT 1 FROM item p WHERE p.id = <column>)`, read under `item`'s policies | `verification` and `claim` (`item_id`), `project_repo` and `import_record` (`project_item_id`), `item_link` (both ends) |
 | the same, or the reference is null: a workspace row | `doc` (`item_id`), `event` (`item_id`), `assumption` and `constraint_rule` (`scope_item_id`), `agent_token` (`scope_item_id`), `note` (`to_item_id` and `from_item_id`) |
 | none of its own: its tenant policy already reads its parent, which reads `item` | `item_criterion`, `attempt`, `artifact`, `project_config`, `run_config`, `report`, `doc_block`, `doc_block_revision` |
-| none — no project | `workspace`, `tenant_membership`, `user_link`, `agent_session`, `calendar_feed` |
+| none — no project | `workspace`, `tenant_membership`, `user_link`, `agent_session`, `calendar_feed`, `refusal_tally` (read only beside its `event`, which carries the project policy) |
 
 `TenantTables.ByProject` lists the first three rows; `ProjectAccessRlsTests` reads it. The views run as
 their caller (§15), so `item_rollup` and `open_thread` count and list only what the caller may see.

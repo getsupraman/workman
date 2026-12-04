@@ -132,14 +132,14 @@ public static class DoneGuard
                     $"work_status(ref:\"{finding.Ref}\", to:\"cancelled\", reason:\"…\")",
                     $"work_status(ref:\"{finding.Ref}\", to:\"deferred\", target:\"backlog\", reason:\"…\") "
                     + $"moves it out of {facts.Ref}",
-                ]));
+                ]) { Code = RefusalCodes.FindingsOpen });
         }
 
         if (findings.Count > Listed)
         {
             unmet.Add(new Unmet(
                 $"{findings.Count - Listed} further findings are open under {facts.Ref}",
-                $"work_threads(scope:\"{facts.Ref}\", include:\"findings\")"));
+                $"work_threads(scope:\"{facts.Ref}\", include:\"findings\")") { Code = RefusalCodes.FindingsOpen });
         }
     }
 
@@ -157,14 +157,14 @@ public static class DoneGuard
                 $"criterion c{criterion.Seq} \"{Glyph.Flat(criterion.Text)}\" unchecked",
                 criterion == open[0]
                     ? [tick, OneCall(facts, $"criteria:[{{id:\"c{criterion.Seq}\", checked:true, evidence:\"…\"}}]")]
-                    : [tick]));
+                    : [tick]) { Code = RefusalCodes.CriteriaUnchecked });
         }
 
         if (open.Count > Listed)
         {
             unmet.Add(new Unmet(
                 $"{open.Count - Listed} further criteria are unchecked",
-                $"work_get(refs:[\"{facts.Ref}\"]) lists every one with its number"));
+                $"work_get(refs:[\"{facts.Ref}\"]) lists every one with its number") { Code = RefusalCodes.CriteriaUnchecked });
         }
     }
 
@@ -213,7 +213,7 @@ public static class DoneGuard
                 $"no verification with run_by=orchestrator ({have})",
                 facts.Confirmable
                     ? [route, OneCall(facts, "verify:{command:\"…\", result_line:\"…\", passed:true}"), ConfirmRoute(facts)]
-                    : [route, OneCall(facts, "verify:{command:\"…\", result_line:\"…\", passed:true}")]));
+                    : [route, OneCall(facts, "verify:{command:\"…\", result_line:\"…\", passed:true}")]) { Code = RefusalCodes.VerificationMissing });
             return;
         }
 
@@ -232,7 +232,7 @@ public static class DoneGuard
             unmet.Add(new Unmet(
                 $"the orchestrator verification ran \"{Glyph.Flat(mismatched[0].Command)}\", "
                 + $"not this item's verify_cmd \"{Glyph.Flat(expected)}\"",
-                route));
+                route) { Code = RefusalCodes.VerificationMismatch });
         }
     }
 
@@ -270,7 +270,7 @@ public static class DoneGuard
             [
                 $"work_status(ref:\"{facts.OpenChildren[0]}\", to:\"done\")",
                 $"work_tree(scope:\"{facts.Ref}\", status:\"open,ready,in_progress,blocked,review\")",
-            ]));
+            ]) { Code = RefusalCodes.ChildrenOpen });
     }
 
     /// <summary>Condition 4 — gate blockers dissolved into prose.</summary>
@@ -283,14 +283,14 @@ public static class DoneGuard
                 [
                     $"work_status(ref:\"{blocker.Ref}\", to:\"done\")",
                     $"work_status(ref:\"{blocker.Ref}\", to:\"deferred\", target:\"backlog\", reason:\"…\")",
-                ]));
+                ]) { Code = RefusalCodes.BlockerOpen });
         }
 
         if (facts.Blockers.Count > Listed)
         {
             unmet.Add(new Unmet(
                 $"{facts.Blockers.Count - Listed} further blocker findings target {facts.Ref}",
-                $"work_threads(scope:\"{facts.Ref}\", include:\"findings\")"));
+                $"work_threads(scope:\"{facts.Ref}\", include:\"findings\")") { Code = RefusalCodes.BlockerOpen });
         }
     }
 
@@ -304,7 +304,7 @@ public static class DoneGuard
 
         unmet.Add(new Unmet(
             $"no commit artifact recorded, and kind \"{facts.Kind}\" requires one",
-            $"work_status(ref:\"{facts.Ref}\", to:\"done\", commit:\"<sha>\")"));
+            $"work_status(ref:\"{facts.Ref}\", to:\"done\", commit:\"<sha>\")") { Code = RefusalCodes.CommitMissing });
     }
 
     /// <summary>

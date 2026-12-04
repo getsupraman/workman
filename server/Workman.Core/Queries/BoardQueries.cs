@@ -1260,10 +1260,12 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
                     coalesce(es.name, e.actor) AS "Actor",
                     e.role    AS "Role",
                     e.kind    AS "Kind",
-                    e.summary AS "Summary"
+                    e.summary AS "Summary",
+                    coalesce(rt.count, 1) AS "Count"
              FROM   event e
              LEFT   JOIN item i ON i.id = e.item_id
              LEFT   JOIN agent_session es ON es.id = e.session_id
+             LEFT   JOIN refusal_tally rt ON rt.event_seq = e.seq
              WHERE  e.workspace_id = @workspace
                AND  e.seq > @since
                AND  (@before::bigint IS NULL OR e.seq < @before)
@@ -1356,6 +1358,30 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
              """;
 
         return await ListAsync<AuditRow>(sql, new { scope = scopeItemId, home }, cancellationToken);
+    }
+
+    /// <summary>
+    /// doc 16 §4 — the journalled refusals on an item and its subtree, each with the count its tally holds. Read by
+    /// <c>work_audit</c> only, as counts: a refusal is not a finding, and never reaches attention or the inbox.
+    /// </summary>
+    public async Task<IReadOnlyList<RefusalTallyRow>> RefusalsAsync(
+        Guid scopeItemId,
+        CancellationToken cancellationToken = default)
+    {
+        const string sql =
+            """
+            SELECT e.payload->>'tool'                                           AS "Tool",
+                   ARRAY(SELECT jsonb_array_elements_text(e.payload->'codes'))  AS "Codes",
+                   coalesce(rt.count, 1)                                        AS "Count"
+            FROM   event e
+            JOIN   item i ON i.id = e.item_id
+            LEFT   JOIN refusal_tally rt ON rt.event_seq = e.seq
+            WHERE  e.kind = 'refused'
+              AND  (i.id = @scope OR i.ancestors @> ARRAY[@scope]::uuid[])
+            ORDER  BY e.seq;
+            """;
+
+        return await ListAsync<RefusalTallyRow>(sql, new { scope = scopeItemId }, cancellationToken);
     }
 
     /// <summary>

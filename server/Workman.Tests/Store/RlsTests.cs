@@ -422,6 +422,7 @@ internal sealed record RlsWorld(Guid WorkspaceId, Guid ProjectId, Guid RunId)
             INSERT INTO verification (id, workspace_id, item_id, result_line, passed, run_by)
             VALUES (gen_random_uuid(), @ws, @run, 'ok', true, 'worker');
             INSERT INTO event (workspace_id, actor, role, kind) VALUES (@ws, 'rls', 'system', 'rls_seed');
+            INSERT INTO refusal_tally (event_seq, workspace_id) SELECT max(seq), @ws FROM event WHERE workspace_id = @ws;
             INSERT INTO import_record (id, workspace_id, project_item_id, source_path, kind, why, imported_by, note_id)
             VALUES (gen_random_uuid(), @ws, @project, 'rls.md', 'note', 'rls', 'rls', @note);
             """,

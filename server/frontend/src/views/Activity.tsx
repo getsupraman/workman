@@ -1,23 +1,23 @@
-import { For, Show } from 'solid-js'
+import { For, Show, createSignal } from 'solid-js'
 import { A } from '@solidjs/router'
 import * as api from '../api.ts'
 import type { JournalEvent } from '../api.ts'
 import { load } from '../store.ts'
 import { itemHref } from '../nav.ts'
 import { clock } from '../format.ts'
-import { activityDays, activityOrder, eventRow } from '../lists.ts'
+import { activityDays, activityOrder, eventRow, foldRefused, isRefused, refusedCount } from '../lists.ts'
 import { useFocusKeys } from '../listkeys.ts'
-import { CopyRef, Known } from '../ui.tsx'
+import { CopyRef, FoldToggle, Known } from '../ui.tsx'
 
 const LIMIT = 300
 
 export function EventLine(props: { event: JournalEvent; withRef: boolean }) {
   const e = () => props.event
   return (
-    <div class="ev-row">
+    <div class={isRefused(e()) ? 'ev-row refused' : 'ev-row'}>
       <time>{clock(e().at)}</time>
       <div>
-        <span class="k">{e().kind}</span>
+        <span class="k">{isRefused(e()) ? '✗ refused' : e().kind}</span>
         <Show when={props.withRef && e().item}>
           {(item) => (
             <>
@@ -28,7 +28,8 @@ export function EventLine(props: { event: JournalEvent; withRef: boolean }) {
             </>
           )}
         </Show>
-        {e().summary ?? ''} <span class="row-m">· {e().session?.name ?? e().actor}</span>
+        {e().summary ?? ''}
+        {isRefused(e()) ? refusedCount(e()) : ''} <span class="row-m">· {e().session?.name ?? e().actor}</span>
       </div>
     </div>
   )
@@ -36,7 +37,9 @@ export function EventLine(props: { event: JournalEvent; withRef: boolean }) {
 
 export default function Activity() {
   const page = load(() => 'all', () => api.journal(LIMIT))
-  const days = () => activityDays(page.data()?.events ?? [])
+  const [refusals, setRefusals] = createSignal(false)
+  const folded = () => foldRefused(page.data()?.events ?? [], refusals())
+  const days = () => activityDays(folded().shown)
   useFocusKeys(() => activityOrder(days()))
 
   return (
@@ -67,6 +70,7 @@ export default function Activity() {
                 </>
               )}
             </For>
+            <FoldToggle count={folded().count} shown={refusals()} noun="refusals" onToggle={() => setRefusals(!refusals())} />
           </div>
         )}
       </Known>

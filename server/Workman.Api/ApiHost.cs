@@ -263,7 +263,11 @@ public static class ApiHost
         builder.Services.AddSingleton(sp => new WorkWriter(
             sp.GetRequiredService<NpgsqlDataSource>(),
             sp.GetRequiredService<BoardQueries>(),
-            sp.GetRequiredService<Housekeeping>()));
+            sp.GetRequiredService<Housekeeping>(),
+            new RefusalJournal(
+                sp.GetRequiredService<NpgsqlDataSource>(),
+                sp.GetRequiredService<TimeProvider>(),
+                sp.GetRequiredService<ILoggerFactory>().CreateLogger<RefusalJournal>())));
         builder.Services.AddSingleton<CallerIdentity>();
         builder.Services.AddSingleton(sp => new WebBase(sp.GetRequiredService<IHttpContextAccessor>(), publicUrls));
         builder.Services.AddSingleton(sp => new SessionStore(sp.GetRequiredService<NpgsqlDataSource>()));

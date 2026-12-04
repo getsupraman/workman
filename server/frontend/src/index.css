@@ -455,6 +455,7 @@ a.group-h:hover { color: var(--accent); }
 .ev-row:last-child { border-bottom: 0; }
 .ev-row time { color: var(--ink-3); font-variant-numeric: tabular-nums; font-size: 12.5px; }
 .ev-row .k { color: var(--ink-3); font-size: 12px; margin-right: 6px; }
+.ev-row.refused { color: var(--ink-3); }
 .ev-row > div { overflow-wrap: anywhere; }
 .journal .ev-row { padding: 7px 18px; }
 a.item-ref:hover { color: var(--accent); }

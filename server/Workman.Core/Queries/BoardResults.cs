@@ -213,6 +213,7 @@ public sealed record DeviatedRow(
     string? Reason,
     string? InheritedFrom);
 
+/// <param name="Count">How many identical refusals a <c>refused</c> event stands for (doc 16 §4); 1 for every other kind.</param>
 public sealed record EventRow(
     long Seq,
     string? ItemRef,
@@ -220,7 +221,11 @@ public sealed record EventRow(
     string Actor,
     ActorRole Role,
     string Kind,
-    string? Summary);
+    string? Summary,
+    int Count = 1);
+
+/// <summary>One journalled refusal under an audit's scope: its tool, its reason codes, and how many it stands for.</summary>
+public sealed record RefusalTallyRow(string Tool, string[] Codes, int Count);
 
 public sealed record CriterionRow(Guid ItemId, string ItemRef, int Seq, string Text, bool Checked, string? Evidence);
 

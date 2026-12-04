@@ -372,12 +372,22 @@ public sealed partial class WorkWriter
     /// doc 01 §3.2 — a field-level patch with <c>expected_revision</c>, so a concurrent edit is
     /// reported with what actually changed rather than silently overwritten.
     /// </summary>
-    public async Task<WriteResult> UpdateAsync(
+    public Task<WriteResult> UpdateAsync(
         Guid workspaceId,
         Actor actor,
         string? reference,
         UpdateArgs args,
         CancellationToken cancellationToken = default)
+        => JournalledAsync(
+            "work_update", workspaceId, actor, UpdateCoreAsync(workspaceId, actor, reference, args, cancellationToken),
+            cancellationToken);
+
+    private async Task<WriteResult> UpdateCoreAsync(
+        Guid workspaceId,
+        Actor actor,
+        string? reference,
+        UpdateArgs args,
+        CancellationToken cancellationToken)
     {
         var (scope, unresolved) = await ResolveAsync(workspaceId, reference, cancellationToken);
         if (scope is null)
@@ -393,14 +403,16 @@ public sealed partial class WorkWriter
             return WriteResult.No(Refusal.Blocked(
                 $"work_update({scope.Ref}) — take:true moves a repo, and the call names none.",
                 "take moves the keys repo: names from the project that holds them to this one",
-                $"work_update(ref:\"{reference}\", repo:{{remote:\"…\", root:\"…\"}}, take:true)"));
+                $"work_update(ref:\"{reference}\", repo:{{remote:\"…\", root:\"…\"}}, take:true)"),
+                scope.Id,
+                RefusalCodes.RepoUnwritable);
         }
 
         var dateExample = $"work_update(ref:\"{reference}\", ";
         var (dueChange, notBeforeChange, undated) = ParseDates($"work_update({scope.Ref})", dateExample, args.Due, args.NotBefore, ")");
         if (undated is not null)
         {
-            return WriteResult.No(undated);
+            return WriteResult.No(undated, scope.Id, RefusalCodes.DateInvalid);
         }
 
         var patching = Fields(args).Length > 0 || args.RiskTags is not null || args.Criteria is { Length: > 0 }
@@ -413,7 +425,9 @@ public sealed partial class WorkWriter
                 "every field it can patch was absent or blank, so there was nothing to write",
                 $"work_update(ref:\"{reference}\", criteria:[{{id:\"c1\", checked:true, evidence:\"…\"}}]) "
                 + "to tick a criterion",
-                $"work_update(ref:\"{reference}\", title:\"…\") — or intent, verify_cmd, risk_tags, priority"));
+                $"work_update(ref:\"{reference}\", title:\"…\") — or intent, verify_cmd, risk_tags, priority"),
+                scope.Id,
+                RefusalCodes.NothingToUpdate);
         }
 
         await using var tenant = await _connections.TenantAsync(cancellationToken);
@@ -427,7 +441,9 @@ public sealed partial class WorkWriter
                 $"work_update({item.Ref}) — expected_revision {expected}, but it is now {item.Revision}.",
                 "someone else wrote to this item since you read it",
                 $"work_get(refs:[\"{item.Ref}\"]) to see it as it stands, then retry with "
-                + $"expected_revision:{item.Revision}"));
+                + $"expected_revision:{item.Revision}"),
+                item.Id,
+                RefusalCodes.RevisionConflict);
         }
 
         var (dueBefore, notBeforeBefore) = await DatesAsync(connection, transaction, item.Id, cancellationToken);
@@ -443,19 +459,19 @@ public sealed partial class WorkWriter
             cancellationToken);
         if (disordered is not null)
         {
-            return WriteResult.No(disordered);
+            return WriteResult.No(disordered, item.Id, RefusalCodes.DateOrder);
         }
 
         var unwritable = await CriteriaRefusalAsync(
             connection, transaction, item, args.Criteria ?? [], cancellationToken);
         if (unwritable is not null)
         {
-            return WriteResult.No(unwritable);
+            return WriteResult.No(unwritable, item.Id, RefusalCodes.CriteriaUnwritable);
         }
 
         if ((repo.Count > 0 || unbind.Count > 0) && item.Kind != "project")
         {
-            return WriteResult.No(NotAProject($"work_update({item.Ref})", item.Ref, item.Kind));
+            return WriteResult.No(NotAProject($"work_update({item.Ref})", item.Ref, item.Kind), item.Id, RefusalCodes.NotAProject);
         }
 
         IReadOnlyList<RepoKey> unbound = [];
@@ -483,7 +499,7 @@ public sealed partial class WorkWriter
                 connection, transaction, item.WorkspaceId, item.Id, item.Ref, actor.UserId, repo, cancellationToken);
             if (taken is not null)
             {
-                return WriteResult.No(taken);
+                return WriteResult.No(taken, item.Id, RefusalCodes.RepoUnwritable);
             }
 
             bound = added;
@@ -491,7 +507,7 @@ public sealed partial class WorkWriter
 
         if (args.Archived is not null && item.Kind != "project")
         {
-            return WriteResult.No(NotArchivable(item.Ref, item.Kind));
+            return WriteResult.No(NotArchivable(item.Ref, item.Kind), item.Id, RefusalCodes.NotAProject);
         }
 
         var touched = 0;
