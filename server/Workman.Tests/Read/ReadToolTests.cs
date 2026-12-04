@@ -254,14 +254,17 @@ public sealed class ReadToolTests(PostgresFixture fixture)
 
         var tools = await client.ListToolsAsync(cancellationToken: Ct);
         var work = tools.Where(t => t.Name.StartsWith("work_", StringComparison.Ordinal)).ToArray();
-        var payload = System.Text.Json.JsonSerializer.Serialize(work.Select(t => t.ProtocolTool));
+        // Measured with LF line endings, like the ratchets in ImportVisibilityTests: a CRLF checkout must not pay more.
+        var payload = System.Text.Json.JsonSerializer.Serialize(work.Select(t => t.ProtocolTool))
+            .Replace("\\r\\n", "\\n", StringComparison.Ordinal);
 
         var tokens = (payload.Length + 3) / 4;
 
         // The message names where the budget went, because "over budget" without the three fattest
         // tools is a finding that costs a second run to act on (doc 04 §3, turned on ourselves).
         var worst = string.Join(", ", work
-            .Select(t => (t.Name, Tokens: (System.Text.Json.JsonSerializer.Serialize(t.ProtocolTool).Length + 3) / 4))
+            .Select(t => (t.Name, Tokens: (System.Text.Json.JsonSerializer.Serialize(t.ProtocolTool)
+                .Replace("\\r\\n", "\\n", StringComparison.Ordinal).Length + 3) / 4))
             .OrderByDescending(t => t.Tokens)
             .Take(3)
             .Select(t => $"{t.Name} {t.Tokens}"));
