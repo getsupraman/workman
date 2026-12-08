@@ -34,6 +34,7 @@ public sealed record WriteResult(string Text, bool Refused)
 /// <summary>Everything <c>work_status</c> takes besides the ref and the move.</summary>
 /// <param name="Verify">The one-call close: a verification written in the same transaction as <c>done</c>.</param>
 /// <param name="Criteria">The one-call close: criterion ticks written in the same transaction as <c>done</c>.</param>
+/// <param name="FollowUp">doc 16 §7: the chase date of a <c>blocked</c> move, a day or an instant as <c>due</c> is written.</param>
 public sealed record StatusArgs(
     string? Reason = null,
     string? Target = null,
@@ -44,7 +45,8 @@ public sealed record StatusArgs(
     VerifyArg? Verify = null,
     CriterionArg[]? Criteria = null,
     int? Lease = null,
-    string? ForSession = null)
+    string? ForSession = null,
+    string? FollowUp = null)
 {
     /// <summary>Whether the call sets a lease or claims for another session: an orchestrator's, for in_progress only (mcp-fit/6).</summary>
     public bool Delegates => Lease is not null || !string.IsNullOrWhiteSpace(ForSession);
@@ -235,6 +237,12 @@ public sealed partial class WorkWriter(
             return WriteResult.No(undelegated, scope.Id, RefusalCodes.DelegationRefused);
         }
 
+        var (followUp, unfollowed) = FollowUpOf(scope.Ref, move, args);
+        if (unfollowed is not null)
+        {
+            return unfollowed.For(scope.Id);
+        }
+
         await using var tenant = await _connections.TenantAsync(cancellationToken);
         var (connection, transaction) = tenant;
 
@@ -242,7 +250,7 @@ public sealed partial class WorkWriter(
 
         try
         {
-            return await TransitionAsync(connection, transaction, item, move, actor, args, cancellationToken);
+            return await TransitionAsync(connection, transaction, item, move, actor, args, followUp, cancellationToken);
         }
         catch (PostgresException refused)
         {
@@ -499,6 +507,7 @@ public sealed partial class WorkWriter(
         Move move,
         Actor actor,
         StatusArgs args,
+        DateValue? followUp,
         CancellationToken cancellationToken)
     {
         var started = item.StartedAt is not null;
@@ -555,7 +564,12 @@ public sealed partial class WorkWriter(
             await ArtifactAsync(connection, transaction, item.Id, "commit", sha, cancellationToken);
         }
 
+        await FollowUpAsync(connection, transaction, item, actor, null, cancellationToken);
         await ApplyAsync(connection, transaction, item.Id, status, resolution, actor, cancellationToken);
+        if (status == ItemStatus.Blocked)
+        {
+            await FollowUpAsync(connection, transaction, item, actor, followUp, cancellationToken);
+        }
 
         if (Answered(item, status, args))
         {
@@ -597,7 +611,7 @@ public sealed partial class WorkWriter(
 
         await transaction.CommitAsync(cancellationToken);
 
-        return WriteResult.Ok(Wrote(item, status, args, forced, claimLine, carried, findings, actor));
+        return WriteResult.Ok(Wrote(item, status, args, forced, claimLine, carried, findings, actor, followUp));
     }
 
     private static string Wrote(
@@ -608,7 +622,8 @@ public sealed partial class WorkWriter(
         string? claimLine,
         string? carried,
         IReadOnlyList<BlockerFact> findings,
-        Actor actor)
+        Actor actor,
+        DateValue? followUp)
     {
         var lines = new List<string>
         {
@@ -659,6 +674,11 @@ public sealed partial class WorkWriter(
         else if (args.Reason is { Length: > 0 })
         {
             lines.Add($"    reason  {Glyph.Row(args.Reason, 86)}");
+        }
+
+        if (status == ItemStatus.Blocked && followUp is { } chase)
+        {
+            lines.Add($"    chase   {chase.Text} — work_agenda and work_next list it by this date");
         }
 
         if (args.Commit is { Length: > 0 })

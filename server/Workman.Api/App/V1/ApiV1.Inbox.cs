@@ -230,6 +230,10 @@ public static partial class ApiV1
                 var since = w.Since == DateTimeOffset.MinValue ? book.Row(w.ItemId).OpenedAt : w.Since;
                 var fact = facts.GetValueOrDefault(w.ItemId);
                 var target = w.Kind == "blocker_finding" ? book.Item(fact?.ParentId) : null;
+                var chase = w.Kind == "blocked" ? dates.GetValueOrDefault(w.ItemId) : null;
+                var what = chase?.FollowUp is { } followUp
+                    ? $"blocked, waiting — chase {followUp}" + (chase.FollowUpEnd <= now ? ", overdue" : string.Empty)
+                    : w.What;
 
                 var detail = w.Kind switch
                 {
@@ -244,7 +248,7 @@ public static partial class ApiV1
                     w.Kind,
                     item,
                     book.RunOf(w.ItemId),
-                    w.What,
+                    what,
                     since,
                     w.WaitId is { } waitId
                         ? $"work_status(ref:\"{book.Item(waitId).QualifiedRef}\", to:\"done\") when its answer arrives"
@@ -258,20 +262,24 @@ public static partial class ApiV1
                     webBase is not null && item.FullRef is { Length: > 0 } ? WebLinks.Link(webBase, book.LinkRef(w.ItemId)) : null,
                     group,
                     dated?.Due,
-                    dated?.Due is null ? null : dated.DueEnd);
+                    dated?.Due is null ? null : dated.DueEnd,
+                    chase?.FollowUp,
+                    chase?.FollowUp is null ? null : chase.FollowUpEnd);
             })
             .OrderByDescending(r => r.Since)
             .ThenBy(r => r.Key, StringComparer.Ordinal)];
     }
 
     /// <summary>
-    /// mcp-fit/7 (doc 10 inbox <c>group</c>): a wait, and a blocked item a wait holds, wait; a blocked item nothing
+    /// mcp-fit/7 (doc 10 inbox <c>group</c>): a wait, a blocked item with a chase date (doc 16 §7) and a blocked item a
+    /// wait holds, wait; a blocked item nothing
     /// open holds needs a decision by its due, or has no date; questions and overdue items are decisions; every
     /// controller kind is housekeeping.
     /// </summary>
     private static string GroupOf(Waiting row, IReadOnlyDictionary<Guid, ItemDatesRow> dates) => row.Kind switch
     {
         "wait" => InboxGroups.Waiting,
+        "blocked" when dates.GetValueOrDefault(row.ItemId)?.FollowUp is not null => InboxGroups.Waiting,
         "blocked" when row.WaitId is not null => InboxGroups.Waiting,
         "blocked" => dates.GetValueOrDefault(row.ItemId)?.Due is null ? InboxGroups.BlockedUndated : InboxGroups.Decide,
         "question" or "overdue" => InboxGroups.Decide,

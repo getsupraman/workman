@@ -57,7 +57,8 @@ export type NeedsYouSection = { key: NeedsYouGroup; label: string; rows: InboxRo
 
 /**
  * The person's rows as sections, decide first, empty ones left out. Each keeps the server's order (newest first),
- * except waiting, which reads by its due: soonest first, undated last, ties as the server sent them.
+ * except waiting, which reads by its date — a blocked row's chase date, else its due: soonest first, undated last,
+ * ties as the server sent them.
  */
 export function needsYouSections(rows: readonly InboxRow[]): NeedsYouSection[] {
   return NEEDS_YOU_GROUPS.map(([key, label]) => {
@@ -66,7 +67,10 @@ export function needsYouSections(rows: readonly InboxRow[]): NeedsYouSection[] {
   }).filter((s) => s.rows.length > 0)
 }
 
-const dueTime = (row: InboxRow) => (row.dueAt ? Date.parse(row.dueAt) : Number.POSITIVE_INFINITY)
+const dueTime = (row: InboxRow) => {
+  const at = row.followUpAt ?? row.dueAt
+  return at ? Date.parse(at) : Number.POSITIVE_INFINITY
+}
 const byDue = (rows: InboxRow[]) =>
   rows
     .map((row, at) => ({ row, at }))
@@ -113,6 +117,7 @@ export function cardFacts(row: InboxRow): string[] {
   if (row.kind === 'done_unverified' && row.actor) facts.push(`closed by ${row.actor}`)
   else if (row.actor) facts.push(`by ${row.actor}`)
   if (row.tree) facts.push(`on ${row.tree}`)
+  if (row.followUp) facts.push(`chase ${row.followUp}`)
   if (row.kind === 'unconsumed_note' && row.count > 1) facts.push(`${row.count} notes`)
   return facts
 }

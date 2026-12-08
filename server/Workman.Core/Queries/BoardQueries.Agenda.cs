@@ -7,6 +7,8 @@ namespace Workman.Core.Queries;
 /// <see cref="Due"/> and <see cref="NotBefore"/> are the written form (a day, or an instant in UTC); <see cref="Blockers"/>
 /// are the refs of its unfinished <c>blocks</c> blockers, <see cref="BlockerIds"/> their ids in the same order.
 /// <see cref="Run"/> is the ref of the run that owns its ref: a long section counts its rows by it (doc 16 §5).
+/// <see cref="FollowUp"/> is a blocked item's chase date as written, <see cref="FollowUpEnd"/> the instant it is read as,
+/// and <see cref="ChaseOverdue"/> whether that instant has passed (doc 16 §7).
 /// </summary>
 public sealed record AgendaRow(
     Guid Id,
@@ -20,12 +22,16 @@ public sealed record AgendaRow(
     DateTimeOffset? ReadySince,
     string? NotBefore = null,
     Guid[]? BlockerIds = null,
-    string? Run = null);
+    string? Run = null,
+    string? FollowUp = null,
+    DateTimeOffset? FollowUpEnd = null,
+    bool ChaseOverdue = false);
 
 /// <summary>
 /// work_agenda's three lists, as of <see cref="Now"/>: overdue, due by <see cref="UntilEnd"/>, and ready now
 /// after becoming so since <see cref="SinceStart"/>. The bounds are the instants the workspace's zone reads
-/// <c>until</c> and <c>since</c> as. GET /api/v1/agenda renders the same record.
+/// <c>until</c> and <c>since</c> as. GET /api/v1/agenda renders the same record. <see cref="Waiting"/> is every blocked
+/// item with a chase date, an overdue chase first, then by the date (doc 16 §7).
 /// </summary>
 public sealed record Agenda(
     string Zone,
@@ -34,7 +40,12 @@ public sealed record Agenda(
     DateTimeOffset SinceStart,
     IReadOnlyList<AgendaRow> Overdue,
     IReadOnlyList<AgendaRow> DueBy,
-    IReadOnlyList<AgendaRow> Actionable);
+    IReadOnlyList<AgendaRow> Actionable,
+    IReadOnlyList<AgendaRow>? Waiting = null)
+{
+    /// <summary>The blocked items with a chase date; empty when none has one.</summary>
+    public IReadOnlyList<AgendaRow> Waiting { get; init; } = Waiting ?? [];
+}
 
 public sealed partial class BoardQueries
 {
@@ -55,7 +66,11 @@ public sealed partial class BoardQueries
         bool IsOverdue,
         bool IsDueBy,
         bool IsActionable,
-        string Run);
+        string Run,
+        string? FollowUp,
+        DateTimeOffset? FollowUpEnd,
+        bool IsWaiting,
+        bool ChaseOverdue);
 
     /// <summary>
     /// The agenda under <paramref name="scopeItemId"/>. A day <paramref name="until"/> runs to the end of that day,
@@ -98,7 +113,8 @@ public sealed partial class BoardQueries
               SELECT id FROM item WHERE id = @scope OR ancestors @> ARRAY[@scope]::uuid[]
             ),
             open_item AS (
-              SELECT i.*, item_due_end(i) AS due_end, item_not_before_start(i) AS nb_start
+              SELECT i.*, item_due_end(i) AS due_end, item_not_before_start(i) AS nb_start,
+                     item_follow_up_end(i) AS fu_end
               FROM   item i JOIN scope s ON s.id = i.id
               WHERE  i.status NOT IN ('done','cancelled','superseded')
             ),
@@ -148,7 +164,12 @@ public sealed partial class BoardQueries
                                       AND c.status NOT IN ('done','cancelled','superseded'))
                     AND coalesce(j.nb_start <= @now, true)
                     AND j.ready_since >= @sinceStart) AS "IsActionable",
-                   coalesce(rs.ref, j.ref) AS "Run"
+                   coalesce(rs.ref, j.ref) AS "Run",
+                   coalesce(to_char(j.follow_up_on, 'YYYY-MM-DD'),
+                            to_char(j.follow_up_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) AS "FollowUp",
+                   j.fu_end AS "FollowUpEnd",
+                   (j.status = 'blocked' AND j.fu_end IS NOT NULL) AS "IsWaiting",
+                   coalesce(j.fu_end <= @now, false) AS "ChaseOverdue"
             FROM   judged j
             LEFT   JOIN item rs ON rs.id = j.ref_scope_id AND rs.id <> j.id
             LEFT   JOIN LATERAL (
@@ -158,6 +179,7 @@ public sealed partial class BoardQueries
                      LIMIT  1) h ON true
             WHERE  j.due_end <= greatest(@untilEnd, @now)
                OR  j.ready_since >= @sinceStart
+               OR  (j.status = 'blocked' AND j.fu_end IS NOT NULL)
             ORDER  BY j.due_end NULLS LAST, j.ready_since, j.ref;
             """;
 
@@ -171,7 +193,8 @@ public sealed partial class BoardQueries
         }, cancellationToken);
 
         static AgendaRow Row(AgendaHit h)
-            => new(h.Id, h.Ref, h.Title, h.Status, h.Due, h.DueEnd, h.HeldBy, h.Blockers, h.ReadySince, h.NotBefore, [.. h.BlockerIds.Select(Guid.Parse)], h.Run);
+            => new(h.Id, h.Ref, h.Title, h.Status, h.Due, h.DueEnd, h.HeldBy, h.Blockers, h.ReadySince, h.NotBefore,
+                [.. h.BlockerIds.Select(Guid.Parse)], h.Run, h.FollowUp, h.FollowUpEnd, h.ChaseOverdue);
 
         return new Agenda(
             bounds.Zone,
@@ -180,6 +203,14 @@ public sealed partial class BoardQueries
             bounds.SinceStart,
             [.. hits.Where(h => h.IsOverdue).Select(Row)],
             [.. hits.Where(h => h.IsDueBy).Select(Row)],
-            [.. hits.Where(h => h.IsActionable).OrderBy(h => h.ReadySince).Select(Row)]);
+            [.. hits.Where(h => h.IsActionable).OrderBy(h => h.ReadySince).Select(Row)],
+            Chases(hits.Where(h => h.IsWaiting).Select(Row)));
     }
+
+    /// <summary>doc 16 §7 — the waiting section's order: an overdue chase first, then by the chase date, then by ref.</summary>
+    internal static IReadOnlyList<AgendaRow> Chases(IEnumerable<AgendaRow> rows)
+        => [.. rows
+            .OrderByDescending(r => r.ChaseOverdue)
+            .ThenBy(r => r.FollowUpEnd)
+            .ThenBy(r => r.Ref, StringComparer.Ordinal)];
 }

@@ -113,7 +113,8 @@ public sealed record ItemFacts(
     int Substitutes,
     int Inherits,
     string? LastHolder,
-    DateTimeOffset? LapsedAt);
+    DateTimeOffset? LapsedAt,
+    string? FollowUp = null);
 
 public sealed record BlockerRow(
     string FindingRef,

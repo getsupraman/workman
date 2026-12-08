@@ -26,6 +26,7 @@ public static class RefusalCodes
     public const string ClaimHeld = "claim_held";
     public const string HolderUnknown = "holder_unknown";
     public const string DelegationRefused = "delegation_refused";
+    public const string FollowUpNotBlocked = "follow_up_not_blocked";
     public const string ForceReasonMissing = "force_reason_missing";
     public const string Constraint = "constraint";
 

@@ -1258,5 +1258,27 @@ console.log('\n── needs you in groups (mcp-fit/7): decide, waiting, blocked-
   check('the overview card prints the section counts', /needsYouCounts\(needsYou\(box\(\)\.rows\)\)/.test(card), true)
 }
 
+// ops-feedback/7 (doc 16 §7): a blocked item's chase date, on the item and plan row and in Needs you → waiting.
+{
+  const ROME = 'Europe/Rome'
+  const asOf = '2026-11-15T09:00:00Z'
+  const texts = (item, at = asOf) => dateChips(item, ROME, at).map((c) => [c.k, c.text])
+  check('follow-up: a blocked item shows its chase date', texts({ followUp: '2026-11-20', status: 'blocked' }), [['follow_up', 'follow up 20 Nov']])
+  check('follow-up: once the day has ended in the zone the chase is overdue',
+    texts({ followUp: '2026-11-14', status: 'blocked' }), [['overdue', 'chase overdue · follow up 14 Nov']])
+  check('follow-up: beside a due, after it', texts({ due: '2026-11-30', followUp: '2026-11-20', status: 'blocked' }),
+    [['due', 'due 30 Nov'], ['follow_up', 'follow up 20 Nov']])
+  check('follow-up: on a status other than blocked it is not drawn', texts({ followUp: '2026-11-20', status: 'in_progress' }), [])
+
+  const row = (id, over) => inboxRow(over.kind ?? 'blocked', 'human', { id, group: 'waiting', ...over })
+  const waiting = needsYouSections([
+    row('w-late', { kind: 'wait', dueAt: '2026-12-01T00:00:00Z' }),
+    row('b-chase', { followUp: '2026-11-20', followUpAt: '2026-11-20T23:00:00Z', dueAt: '2026-12-31T00:00:00Z' }),
+    row('b-none', {}),
+  ])[0]
+  check('follow-up: waiting reads a blocked row by its chase date, not its due', waiting.rows.map((r) => r.item.id), ['b-chase', 'w-late', 'b-none'])
+  check('follow-up: the row names the chase date', cardFacts(row('b', { followUp: '2026-11-20' })), ['chase 2026-11-20'])
+}
+
 console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`)
 if (failures > 0) process.exitCode = 1

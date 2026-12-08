@@ -7,6 +7,16 @@ All notable changes to the Workman server and the `workman` plugin are recorded 
 
 ## [Unreleased]
 
+### Upgrade
+
+- **One migration runs on start: `20261205090000_FollowUp`.** Up adds `item.follow_up_on` (date) and
+  `item.follow_up_at` (timestamptz), both nullable and stored as `due` is (a day or an instant, never both); a
+  check that only a `blocked` item carries one; a partial index; the function `item_follow_up_end(item)`, which
+  reads it in the workspace's zone; and `project` in the `wait` kind's `allowed_parent_kinds`. Existing rows are
+  not changed. Down removes `project` from that list again and drops the function, index, checks and columns.
+- **`tools/list` changed** for orchestrators and controllers: `work_status` gains `follow_up`. A session sees it
+  once it reconnects.
+
 ### Changed
 
 - **One paging contract (doc 16 §5).** Agenda sections, the attention resource, `work_threads` and `work_search`
@@ -46,6 +56,24 @@ All notable changes to the Workman server and the `workman` plugin are recorded 
   its tree. An unattended item is no longer repeated as a stale in-progress line.
 
 ### Added
+
+- **Waiting as state (doc 16 §7).** `work_status(ref, "blocked", reason:"<what it waits on>",
+  follow_up:"<date or datetime>")` stores a chase date beside the reason, read in the workspace's zone exactly as
+  `due` is; blocked without `follow_up` works as before, and `follow_up` on any other move is refused
+  (`follow_up_not_blocked`) naming the blocked call. Leaving `blocked` by any move — a plain move, a close (the
+  one-call close, a wait closed with its reason or by `work_report`), a deferral — clears it, journalled as
+  `dates_changed {field:"follow_up"}`.
+  - `work_get` prints `follow_up <date>` (`, chase overdue` once passed); the tree and board flag `chase <date>`;
+    `/api/v1` board rows and the item page carry `followUp`.
+  - `work_agenda` prints a `WAITING, BY FOLLOW-UP (N)` section after the others — an overdue chase first, then by
+    date, each row `chase <date>[, overdue]` — paged like the other sections. With no chase date set it is not
+    printed and the agenda reads exactly as before.
+  - `work_next` prints a `WAITING  n of N blocked with a chase date under <scope>[, k overdue]` block above the
+    frontier, each item with `chase <date>[, overdue] — waits on: <reason>`; absent when none has one.
+  - Needs you puts a blocked item with a chase date in *waiting*, its `what` reading `blocked, waiting — chase
+    <date>[, overdue]`, with `followUp` and `followUpAt`; the dashboard sorts waiting by it and shows the date on
+    the card, the plan row and the item page.
+  - A `wait` may sit directly under a project. Every other parent-kind rule is unchanged.
 
 - **Identity on every naming path (doc 16 §6).**
   - `work_create` names possible duplicates: under each created item whose title is similar (`pg_trgm`, similarity

@@ -106,7 +106,8 @@ public sealed record OverviewView(
 public sealed record CriteriaCountView(int Checked, int Total);
 
 // deadlines/6: Due and NotBefore as written (a day YYYY-MM-DD, or an instant in UTC); Late, closed as done after its
-// due; Slips, the times its due moved later. An item that never carried a date reads null, null, false, 0.
+// due; Slips, the times its due moved later. An item that never carried a date reads null, null, false, 0. FollowUp
+// (doc 16 §7) is a blocked item's chase date as written, null on every other.
 
 /// <param name="ConfirmedBy">Set when the latest evidence is a person's confirmation, never a passed run (C343).</param>
 /// <param name="Basis">planned, substitute, confirmed or inherited (doc 16 §3).</param>
@@ -140,7 +141,8 @@ public sealed record BoardRowView(
     string? NotBefore = null,
     bool Late = false,
     int Slips = 0,
-    bool VerifyManual = false);
+    bool VerifyManual = false,
+    string? FollowUp = null);
 
 public sealed record BoardView(
     DateTimeOffset AsOf,
@@ -269,7 +271,8 @@ public sealed record ItemPageView(
     string? NotBefore = null,
     bool Late = false,
     int Slips = 0,
-    bool VerifyManual = false);
+    bool VerifyManual = false,
+    string? FollowUp = null);
 
 /// <summary>Set on an item <c>work_import</c> wrote: its source in the repo, and why it was judged still true.</summary>
 public sealed record ImportedView(
@@ -301,11 +304,14 @@ public sealed record InboxRowView(
     string? Url,
     string Group = InboxGroups.Housekeeping,
     string? Due = null,
-    DateTimeOffset? DueAt = null);
+    DateTimeOffset? DueAt = null,
+    string? FollowUp = null,
+    DateTimeOffset? FollowUpAt = null);
 
 /// <summary>
 /// mcp-fit/7: the section of Needs you a row belongs in, in the order a person reads them. <c>Due</c> and <c>DueAt</c>
 /// on a row are the date it is read by: a waiting row's wait's due, else the item's own; null for housekeeping.
+/// <c>FollowUp</c> and <c>FollowUpAt</c> are a blocked row's own chase date as written and the instant it ends (doc 16 §7).
 /// </summary>
 public static class InboxGroups
 {

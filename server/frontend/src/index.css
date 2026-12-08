@@ -644,6 +644,7 @@ a.chip:hover { color: var(--ink); background: var(--line); }
 .date-chip.overdue { color: var(--stop); font-weight: 500; }
 .date-chip.not_before { color: var(--ink-3); }
 .date-chip.late { color: var(--claimed); }
+.date-chip.follow_up { color: var(--claimed); }
 .chip.date.overdue { background: var(--stop-soft); }
 .chip.date.overdue b { color: var(--stop); }
 .agenda-row .item-side { white-space: nowrap; }

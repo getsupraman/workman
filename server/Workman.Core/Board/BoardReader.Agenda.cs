@@ -29,7 +29,8 @@ public sealed partial class BoardReader
 
     /// <summary>
     /// work_agenda: overdue, due by <paramref name="until"/>, and became actionable since <paramref name="since"/>
-    /// (the start of today in the workspace's zone when none is given).
+    /// (the start of today in the workspace's zone when none is given); then, only when one has a chase date, the
+    /// blocked items by their follow_up (doc 16 §7).
     /// </summary>
     public Task<string> AgendaAsync(
         ScopeResult.Found scope,
@@ -68,6 +69,9 @@ public sealed partial class BoardReader
         var shown = Section(lines, "OVERDUE", agenda.Overdue, limit, after, Call)
             .Concat(Section(lines, $"DUE BY {until.Text}", agenda.DueBy, limit, after, Call))
             .Concat(Section(lines, $"ACTIONABLE SINCE {since?.Text ?? "the start of today"}", agenda.Actionable, limit, after, Call))
+            .Concat(agenda.Waiting.Count == 0
+                ? []
+                : Section(lines, "WAITING, BY FOLLOW-UP", agenda.Waiting, limit, after, Call))
             .ToList();
 
         var first = shown.FirstOrDefault();
@@ -121,6 +125,11 @@ public sealed partial class BoardReader
             if (row.Due is { Length: > 0 } due)
             {
                 parts.Add($"due {due}");
+            }
+
+            if (row.FollowUp is { Length: > 0 } followUp)
+            {
+                parts.Add($"chase {followUp}" + (row.ChaseOverdue ? ", overdue" : string.Empty));
             }
 
             parts.Add(row.Status);

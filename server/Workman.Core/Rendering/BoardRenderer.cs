@@ -32,6 +32,9 @@ public static class Flag
     public static string Unattended(string lastHolder, TimeSpan since) => $"unattended {Glyph.Age(since)}, was {lastHolder}";
 
     public static string OpenChildren(long count) => $"{count} open";
+
+    /// <summary>doc 16 §7 — blocked, with the date to chase what it waits on.</summary>
+    public static string Chase(string followUp) => $"chase {followUp}";
 }
 
 /// <summary>

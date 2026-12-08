@@ -144,7 +144,8 @@ public static partial class ApiV1
             dated?.NotBefore,
             dated?.Late ?? false,
             (int)(dated?.Slips ?? 0),
-            item.VerifyManual));
+            item.VerifyManual,
+            dated?.FollowUp));
     }
 
     /// <summary>

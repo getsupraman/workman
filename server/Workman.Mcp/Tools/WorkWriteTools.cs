@@ -61,13 +61,15 @@ public sealed class WorkWriteTools(
         int? lease = null,
         [Description("Who holds the claim.")]
         string? for_session = null,
+        [Description("For blocked: the chase date.")]
+        string? follow_up = null,
         CancellationToken cancellationToken = default)
         => await WriteAsync(
             "work_status",
             @ref,
             id => writer.StatusAsync(
                 id, @ref, to, caller.Actor,
-                new StatusArgs(reason, target, resolution, commit, force, tree, verify, criteria, lease, for_session),
+                new StatusArgs(reason, target, resolution, commit, force, tree, verify, criteria, lease, for_session, follow_up),
                 cancellationToken),
             cancellationToken);
 

@@ -274,7 +274,7 @@ attach-anywhere kinds `finding`, `followup`, `question`, `incident`, `spike`. A 
 a `task` (`{phase,run,task}`, migration TaskUnderTask, m63): tasks nest in practice, and each keeps its
 own criteria and verify guard.
 
-**`wait`** (`{run,phase,task}`, migration WaitKind, deadlines/3) is waiting on something outside the
+**`wait`** (`{run,phase,task}`, migration WaitKind, deadlines/3; `project` added by migration FollowUp, doc 16 §7) is waiting on something outside the
 system — *"Client confirms the budget email"*. It `blocks` the real work, its `due` is the chase date,
 and every `requires_*` is false: it closes on a note of what arrived, not on criteria, a verification or
 a commit. `done` is reachable from any open status, as for a `finding`, and any role may close it — an
@@ -284,6 +284,12 @@ open, `work_tree` and the worker brief print `waiting on <ref> <title>` (and its
 blocks. A wait is not a leaf of the rollup: it counts in no "X of Y", and it is never on the ready
 frontier (§4): no agent picks it up from `work_next`. It surfaces in `work_agenda` by its chase date and
 in attention once overdue; closing it releases what it blocks like any closed blocker.
+
+**`follow_up`** (`item.follow_up_on` / `follow_up_at`, migration FollowUp, doc 16 §7) is a blocked item's chase
+date, stored as `due` is and read by `item_follow_up_end(i)` in the workspace's zone. Only a `blocked` item carries
+one (a check enforces it): `work_status(…, "blocked", follow_up:)` sets it and any move out of `blocked` clears it,
+journalled as `dates_changed {field:"follow_up"}`. For one item waiting on something, it replaces a second `wait`
+item; the `wait` kind stays for an external event several items depend on.
 
 **Root = project.** The kind with an empty `allowed_parent_kinds` is a root, and only `project` has one;
 every other kind needs a parent of a kind its list names. A root that is no project would sit outside

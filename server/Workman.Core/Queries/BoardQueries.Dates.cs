@@ -3,7 +3,7 @@ namespace Workman.Core.Queries;
 /// <summary>
 /// An item's due and not_before as work_get prints them: each in its written form (a day, or an instant in UTC), the
 /// workspace's zone, the instants the <c>ItemDates</c> SQL functions read them as, and the due's slips — the
-/// <c>dates_changed</c> events that moved it later.
+/// <c>dates_changed</c> events that moved it later. <see cref="FollowUp"/> is a blocked item's chase date (doc 16 §7).
 /// </summary>
 public sealed record ItemDatesRow(
     Guid ItemId,
@@ -16,7 +16,10 @@ public sealed record ItemDatesRow(
     DateTimeOffset? NotBeforeStart,
     DateTimeOffset? ClosedAt,
     bool Done,
-    long Slips)
+    long Slips,
+    string? FollowUp = null,
+    bool FollowUpIsDay = false,
+    DateTimeOffset? FollowUpEnd = null)
 {
     /// <summary>Closed as done after its due had passed.</summary>
     public bool Late => Done && ClosedAt is { } closed && DueEnd is { } end && closed >= end;
@@ -52,11 +55,16 @@ public sealed partial class BoardQueries
                        AND e.kind = 'dates_changed'
                        AND e.payload->>'field' = 'due'
                        AND date_text_end(e.payload->>'to', timezone_of(i.workspace_id))
-                           > date_text_end(e.payload->>'from', timezone_of(i.workspace_id))) AS "Slips"
+                           > date_text_end(e.payload->>'from', timezone_of(i.workspace_id))) AS "Slips",
+                   coalesce(to_char(i.follow_up_on, 'YYYY-MM-DD'),
+                            to_char(i.follow_up_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) AS "FollowUp",
+                   i.follow_up_on IS NOT NULL AS "FollowUpIsDay",
+                   item_follow_up_end(i) AS "FollowUpEnd"
             FROM   item i
             WHERE  i.id = ANY(@ids)
               AND  (i.due_on IS NOT NULL OR i.due_at IS NOT NULL
                     OR i.not_before_on IS NOT NULL OR i.not_before_at IS NOT NULL
+                    OR i.follow_up_on IS NOT NULL OR i.follow_up_at IS NOT NULL
                     OR EXISTS (SELECT 1 FROM event e WHERE e.item_id = i.id AND e.kind = 'dates_changed'));
             """;
 

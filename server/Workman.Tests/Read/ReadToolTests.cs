@@ -242,11 +242,15 @@ public sealed class ReadToolTests(PostgresFixture fixture)
     /// reached 6,395. Measured after the trim (doc 01 §6): worker 1,963 (keyed 2,111), orchestrator
     /// and controller 6,155 (keyed 6,303).
     /// </para>
+    /// <para>
+    /// Raised 2026-12-08, the maintainer's decision — 7200 → 7300 when work_status gained follow_up
+    /// (ops-feedback/7); measured 7209.
+    /// </para>
     /// </summary>
     [Theory]
     [InlineData(ReadServer.WorkerToken, 2600)]
-    [InlineData(ReadServer.OrchestratorToken, 7200)]
-    [InlineData(ReadServer.ControllerToken, 7200)]
+    [InlineData(ReadServer.OrchestratorToken, 7300)]
+    [InlineData(ReadServer.ControllerToken, 7300)]
     public async Task The_tools_list_payload_stays_inside_the_budget_for_each_profile(string token, int budget)
     {
         await using var server = await StartAsync();

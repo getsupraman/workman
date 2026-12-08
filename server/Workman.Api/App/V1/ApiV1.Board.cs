@@ -187,7 +187,8 @@ public static partial class ApiV1
                     dated?.NotBefore,
                     dated?.Late ?? false,
                     (int)(dated?.Slips ?? 0),
-                    row.VerifyManual);
+                    row.VerifyManual,
+                    dated?.FollowUp);
             }).ToList();
 
             var root = book.Row(id);

@@ -48,11 +48,12 @@ public sealed class ImportVisibilityTests(PostgresFixture fixture)
     /// for_session, a claim for a named session, its text trimmed to pay for it (mcp-fit/6), +19; both re-pinned when
     /// work_verify gained basis, reason and by, and the one-call close's verify the same three (ops-feedback/3), +95;
     /// both re-pinned when work_agenda gained limit and after and work_search gained after, one paging contract
-    /// (ops-feedback/5), +36.
+    /// (ops-feedback/5), +36; the orchestrator list re-pinned when work_status gained follow_up, a blocked item's chase
+    /// date (ops-feedback/7), +25.
     /// Both are hashed sorted by name with LF line endings, so every host and checkout pins the same bytes.
     /// </summary>
     private const string WorkerList = "cb6174259524640c95717537b246486e78b574585536bfb44aaf584dc20e9c07";
-    private const string OrchestratorList = "0f42da3f67f23de78039d16180401a7c0761cdd0556bec2236d3a4c8d33a39c6";
+    private const string OrchestratorList = "bedc5e955158d9a40fa6238a56d075f776fdb54f4d6287c34ea3e6148de64420";
     private const string ControllerList = OrchestratorList;
 
     [Fact]
@@ -102,10 +103,10 @@ public sealed class ImportVisibilityTests(PostgresFixture fixture)
         var tools = await client.ListToolsAsync(cancellationToken: Ct);
         var import = Assert.Single(tools, t => t.Name == "work_import");
 
-        // A ratchet, by the budget test's measure (chars / 4): 538 for the tool, 7720 for the granted list (7684 before ops-feedback/5 added work_agenda limit and after and work_search after; 7589 before ops-feedback/3 added work_verify and verify basis, reason and by; 7570 before mcp-fit/6 added work_status lease and for_session; 7576 before mcp-fit/5 added work_note acknowledge; 7468 before mcp-fit/4 added work_verify confirmed_by and quote and verify_manual; 7260 before mcp-fit/3 added work_status verify and criteria; 7175 before mcp-fit/2 added history beforeSeq, search and threads paging; 7174 before work_create named the wait kind, deadlines/3; 6918 before deadlines/4, 6849 before deadlines/2).
+        // A ratchet, by the budget test's measure (chars / 4): 538 for the tool, 7745 for the granted list (7720 before ops-feedback/7 added work_status follow_up; 7684 before ops-feedback/5 added work_agenda limit and after and work_search after; 7589 before ops-feedback/3 added work_verify and verify basis, reason and by; 7570 before mcp-fit/6 added work_status lease and for_session; 7576 before mcp-fit/5 added work_note acknowledge; 7468 before mcp-fit/4 added work_verify confirmed_by and quote and verify_manual; 7260 before mcp-fit/3 added work_status verify and criteria; 7175 before mcp-fit/2 added history beforeSeq, search and threads paging; 7174 before work_create named the wait kind, deadlines/3; 6918 before deadlines/4, 6849 before deadlines/2).
         var cost = (JsonSerializer.Serialize(import.ProtocolTool).Replace("\\r\\n", "\\n", StringComparison.Ordinal).Length + 3) / 4;
         var total = (JsonSerializer.Serialize(tools.Where(t => t.Name.StartsWith("work_", StringComparison.Ordinal)).Select(t => t.ProtocolTool)).Replace("\\r\\n", "\\n", StringComparison.Ordinal).Length + 3) / 4;
-        Assert.True(cost <= 540 && total <= 7720, $"work_import costs {cost} tokens in tools/list; the granted session's work_* list {total}");
+        Assert.True(cost <= 540 && total <= 7745, $"work_import costs {cost} tokens in tools/list; the granted session's work_* list {total}");
 
         var text = await ReadServer.CallAsync(client, "work_import", new Dictionary<string, object?>
         {

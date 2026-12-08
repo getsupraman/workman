@@ -109,6 +109,7 @@ public sealed partial class WorkWriter
         await LinkAsync(connection, transaction, item.WorkspaceId, carried.Id, item.Id,
             LinkType.DerivedFrom, actor, cancellationToken);
 
+        await FollowUpAsync(connection, transaction, item, actor, null, cancellationToken);
         await ApplyAsync(
             connection, transaction, item.Id, ItemStatus.Done, ItemResolution.Obsolete, actor, cancellationToken);
         await ReleaseAsync(connection, transaction, item, ItemStatus.Done, cancellationToken);

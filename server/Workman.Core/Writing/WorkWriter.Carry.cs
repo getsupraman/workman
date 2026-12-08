@@ -95,6 +95,7 @@ public sealed partial class WorkWriter
             }
         }
 
+        await FollowUpAsync(connection, transaction, run.WorkspaceId, backlog.Id, backlog.Ref, actor, null, cancellationToken);
         await ApplyAsync(
             connection, transaction, backlog.Id, ItemStatus.Done, ItemResolution.Obsolete, actor, cancellationToken);
 

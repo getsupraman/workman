@@ -741,6 +741,7 @@ public sealed partial class WorkWriter
         var status = Blank(record.Status) ? item.Status : ImportStatus(record.Status)!.Value;
         if (status != item.Status)
         {
+            await FollowUpAsync(connection, transaction, item, actor, null, cancellationToken);
             await SetImportStatusAsync(connection, transaction, item.Id, status, cancellationToken);
         }
 

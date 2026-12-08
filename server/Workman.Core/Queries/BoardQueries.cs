@@ -801,7 +801,9 @@ public sealed partial class BoardQueries(NpgsqlDataSource dataSource)
                    coalesce(v.substituted, 0)::int AS "Substitutes",
                    coalesce(v.inherited, 0)::int AS "Inherits",
                    u.holder                     AS "LastHolder",
-                   u.lapsed_at                  AS "LapsedAt"
+                   u.lapsed_at                  AS "LapsedAt",
+                   coalesce(to_char(i.follow_up_on, 'YYYY-MM-DD'),
+                            to_char(i.follow_up_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) AS "FollowUp"
             FROM   item i
             JOIN   item_kind k ON k.key = i.kind
             LEFT   JOIN item s ON s.id = i.ref_scope_id AND s.id <> i.id

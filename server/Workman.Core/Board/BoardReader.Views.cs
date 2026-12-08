@@ -25,6 +25,7 @@ public sealed partial class BoardReader
             .Where(u => kind is not { Length: > 0 } || u.Kind.Equals(kind, StringComparison.OrdinalIgnoreCase))
             .ToList();
         var resume = await ResumeLinesAsync(scope, unattended, limit, cancellationToken);
+        resume = [.. resume, .. await ChaseLinesAsync(scope, kind, limit, cancellationToken)];
 
         if (filtered.Count == 0)
         {
@@ -70,6 +71,55 @@ public sealed partial class BoardReader
                 + $"then work_status(ref:\"{shown[0].Ref}\", to:\"in_progress\").");
 
         return string.Join("\n", lines);
+    }
+
+    /// <summary>
+    /// doc 16 §7 — the blocked items with a chase date, in a block of their own above the frontier: an overdue chase
+    /// first, then by date, each with what it waits on. Empty when none has one, so work_next reads as before.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> ChaseLinesAsync(
+        ScopeResult.Found scope,
+        string? kind,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        var now = _clock.GetUtcNow();
+        var home = await board.RunOfAsync(scope.Item.Id, cancellationToken);
+        var chases = (await board.ChasesAsync(scope.Item.Id, home?.Id ?? scope.Item.Id, now, cancellationToken))
+            .Where(c => kind is not { Length: > 0 } || c.Kind.Equals(kind, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (chases.Count == 0)
+        {
+            return [];
+        }
+
+        var shown = chases.Take(limit).ToList();
+        var overdue = chases.Count(c => c.Overdue);
+        var lines = new List<string>
+        {
+            $"WAITING  {shown.Count} of {chases.Count} blocked with a chase date under {scope.Item.Ref}"
+            + (overdue > 0 ? $", {overdue} overdue" : string.Empty),
+            string.Empty,
+        };
+
+        foreach (var row in shown)
+        {
+            lines.Add(BoardRenderer.Row(new BoardItem(row.Ref, row.Kind, ItemStatus.Blocked, row.Title)));
+            lines.AddRange(BriefRenderer.Wrap(
+                "      chase   ",
+                $"{row.FollowUp}{(row.Overdue ? ", overdue" : string.Empty)}"
+                + (row.Reason is { Length: > 0 } reason ? $" — waits on: {Glyph.Flat(reason)}" : string.Empty),
+                14));
+        }
+
+        if (shown.Count < chases.Count)
+        {
+            lines.AddRange(BriefRenderer.Wrap(
+                "      more    ", $"work_agenda(scope:\"{scope.Item.Ref}\", until:\"<a day>\") lists every chase", 14));
+        }
+
+        lines.Add(string.Empty);
+        return lines;
     }
 
     /// <summary>
@@ -469,6 +519,12 @@ public sealed partial class BoardReader
         {
             set.Add($"not_before {notBefore}" + (dates.NotBeforeIsDay ? $" ({dates.Zone})" : string.Empty)
                     + (!closed && dates.NotBeforeStart is { } start && start > now ? ", not yet actionable" : string.Empty));
+        }
+
+        if (dates.FollowUp is { } followUp)
+        {
+            set.Add($"follow_up {followUp}" + (dates.FollowUpIsDay ? $" ({dates.Zone})" : string.Empty)
+                    + (dates.FollowUpEnd is { } chase && chase <= now ? ", chase overdue" : string.Empty));
         }
 
         var history = new List<string>();
@@ -1281,6 +1337,11 @@ public sealed partial class BoardReader
         if (blockers.Count > 0)
         {
             flags.Add(Flag.BlockedBy(string.Join(" ", blockers.Take(2))));
+        }
+
+        if (status == ItemStatus.Blocked && facts?.FollowUp is { Length: > 0 } followUp)
+        {
+            flags.Add(Flag.Chase(followUp));
         }
 
         if (facts is { RequiresVerify: true, OrchestratorVerifications: 0, Moved: false, Substitutes: > 0 }

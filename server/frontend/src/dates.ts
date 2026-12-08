@@ -127,10 +127,10 @@ export function dayHeading(day: string, today: string): string {
   return `${WEEKDAYS[new Date(dayUtc(day)).getUTCDay()]} ${dayText(day, today)}`
 }
 
-type Dated = { due?: string | null; notBefore?: string | null; status: string; late?: boolean }
+type Dated = { due?: string | null; notBefore?: string | null; status: string; late?: boolean; followUp?: string | null }
 
-/** `overdue` draws in the stop colour; `late` is a done item closed after its due. */
-export type DateChip = { k: 'due' | 'overdue' | 'not_before' | 'late'; text: string; title: string }
+/** `overdue` draws in the stop colour; `late` is a done item closed after its due; `follow_up` a block's chase date. */
+export type DateChip = { k: 'due' | 'overdue' | 'not_before' | 'late' | 'follow_up'; text: string; title: string }
 
 /**
  * The chips a plan row and the item page show for an item's dates (doc 13): its due, as `overdue`
@@ -154,6 +154,15 @@ export function dateChips(item: Dated, zone: string, asOf: string): DateChip[] {
     })
   }
   if (item.late) chips.push({ k: 'late', text: 'late', title: 'Closed as done after its due had passed' })
+  // doc 16 §7: only a blocked item carries a chase date; overdue once that day (or instant) has passed.
+  if (item.followUp && item.status === 'blocked') {
+    const overdue = dueEnd(item.followUp, zone) <= now
+    chips.push({
+      k: overdue ? 'overdue' : 'follow_up',
+      text: `${overdue ? 'chase overdue · ' : ''}follow up ${dateText(item.followUp, zone, asOf)}`,
+      title: `Blocked; chase what it waits on ${overdue ? 'since' : 'on'} ${dateTitle(item.followUp, zone)}`,
+    })
+  }
   return chips
 }
 

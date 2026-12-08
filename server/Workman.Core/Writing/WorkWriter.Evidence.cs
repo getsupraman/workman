@@ -936,6 +936,7 @@ public sealed partial class WorkWriter
         string arrived,
         CancellationToken cancellationToken)
     {
+        await FollowUpAsync(connection, transaction, item, actor, null, cancellationToken);
         await ApplyAsync(connection, transaction, item.Id, ItemStatus.Done, ItemResolution.Accepted, actor, cancellationToken);
         await InsertNoteAsync(
             connection, transaction, item.WorkspaceId, actor, NoteKind.Observation, arrived, item.Id, null, cancellationToken);

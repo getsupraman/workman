@@ -171,6 +171,8 @@ export type BoardRow = {
   late?: boolean
   /** Times the due moved later. */
   slips?: number
+  /** doc 16 §7: a blocked item's chase date, as written; null on every other. */
+  followUp?: string | null
 }
 
 export type Board = {
@@ -299,6 +301,7 @@ export type ItemPage = {
   notBefore?: string | null
   late?: boolean
   slips?: number
+  followUp?: string | null
 }
 
 export type InboxRow = {
@@ -323,6 +326,9 @@ export type InboxRow = {
   /** The due the row is read by (a waiting row's wait's), as written; and the instant it ends. */
   due?: string | null
   dueAt?: string | null
+  /** doc 16 §7: a blocked row's own chase date, as written, and the instant it ends. */
+  followUp?: string | null
+  followUpAt?: string | null
 }
 
 export type InboxGroupCounts = { decide: number; waiting: number; blockedUndated: number; housekeeping: number }
