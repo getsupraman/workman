@@ -77,8 +77,12 @@ A request that mixes modes runs them in order and still stops at each gate.
      rest. Put the diagnostic before the diagnosis.
    - **dates**, only when the human names one: `due:` for "by", `not_before:` for "not before"; to
      start on a day, both on that day. Waiting on something outside (a client's email, a sign-off) is
-     a `kind: "wait"` item that `blocks` the task, its `due` the day to chase. A hard deadline with an
-     earlier warning is a second dated item that blocks it. A child is never due after its parent.
+     a `kind: "wait"` item that `blocks` the task, its `due` the day to chase. On 3.4.0 and later, when
+     a single item waits, it needs no second item: `work_status(ref, "blocked", reason: "<what it
+     waits on>", follow_up: "<the day to chase>")` keeps the wait on the item itself, and leaving
+     `blocked` clears it; keep a `wait` item for one event several items depend on, and it may sit
+     directly under a project. A hard deadline with an earlier warning is a second dated item that
+     blocks it. A child is never due after its parent.
    - **open decisions** as `kind: "question"` items under the run — an executor handed an undecided
      question decides it quietly. A unit that waits on a question is `blocked` until it is answered.
 5. **Present it, then stop.** Show `work_tree(scope: "<run>")` and add:
@@ -133,7 +137,7 @@ Sweep the project for items that no longer tell the truth:
 | blocked on a question nobody owns | name the decision and whose it is |
 | assumption past its revisit point | check it or re-date it |
 | findings from an audit or review, turned into units | `work_move` each finding under the unit that will fix it |
-| claim expired | name it; whoever held it decides |
+| claim expired | name it; whoever held it decides. On 3.4.0 and later the item stays `in_progress`, shown as unattended: its last holder resumes it or another session takes it over — never reset it to `ready` to make it look new |
 | order wrong | new `blocks` links or a `priority` change |
 
 Present the moves as one table with a reason per row, then apply only the rows the human approves.

@@ -7,55 +7,61 @@ All notable changes to the Workman server and the `workman` plugin are recorded 
 
 ## [Unreleased]
 
+## [3.4.0] — 2026-12-08
+
+Server 3.4.0 and plugin 3.3.0. The store says what happened ([doc 16](docs/16-observations.md)): a lapsed lease
+no longer resets a status, evidence says what it observed, refusals are journalled, every truncated list gives the
+call for the rest, every naming path keeps one ref one item, and waiting is a state with a chase date.
+
 ### Upgrade
 
-- **One migration runs on start: `20261205090000_FollowUp`.** Up adds `item.follow_up_on` (date) and
-  `item.follow_up_at` (timestamptz), both nullable and stored as `due` is (a day or an instant, never both); a
-  check that only a `blocked` item carries one; a partial index; the function `item_follow_up_end(item)`, which
-  reads it in the workspace's zone; and `project` in the `wait` kind's `allowed_parent_kinds`. Existing rows are
-  not changed. Down removes `project` from that list again and drops the function, index, checks and columns.
-- **`tools/list` changed** for orchestrators and controllers: `work_status` gains `follow_up`. A session sees it
-  once it reconnects.
-
-### Changed
-
-- **One paging contract (doc 16 §5).** Agenda sections, the attention resource, `work_threads` and `work_search`
-  page the same way: the default size is unchanged, `limit` goes up to 200 (more is clamped to 200), the total is
-  always printed, and a truncated list prints `rows 21–40 of 168` and ends with `More: <the exact call> for rows
-  41 on.` — a call that never wraps; past 100 columns its `for rows … on.` tail goes on an indented continuation.
-  A list that is not truncated prints exactly what it printed before.
-  - `work_agenda` gains `limit` (rows per list, default 20) and `after` (rows to skip in each list). A section
-    past its limit reads `OVERDUE (rows 1–20 of 24)` instead of ending in `… 4 more`, and ends with the call for
-    the next page, which pages every list alike (a list already exhausted prints `none after row 20`). A truncated
-    section spanning several runs prints its count per run under the header (`by run  run-a 12 · run-b 12`).
-  - `work_search` gains `after`. A truncated result's header adds `(rows 1–10 of 25)` after `, more hits exist`;
-    the line under `Next:` names the total, and the last line is the call for the next page. Hits that tie on rank
-    and ref are ordered by id, so pages never repeat or skip one.
-  - `work_threads`' More line names `limit:` when it is not the default.
-  - `work://attention/<scope>` takes `?limit=&after=` (default and most 200). A longer list prints
-    `--- attention (rows 1–200 of 450) under <scope> ---` and ends with
-    `More: read work://attention/<scope>?after=200 with ReadMcpResourceTool for rows 201 on.` The capped block
-    every tool appends is unchanged: its `+n more — read work://attention/<scope>` line still names the read.
-
-- **A lapsed claim keeps the status (behaviour change, doc 16 §2).** The lease sweep, revoking a session and
-  releasing a session's name still release the claim and journal `claim_expired` / `claim_revoked` /
-  `claim_session_released`, but no longer move an `in_progress` item back to `ready`: time changes leases, never
-  facts. The sweep's event summary now reads "… expired — lease released, status unchanged". Such an item is
-  *unattended* — derived, not stored: `in_progress` with no live claim, since its last lease lapsed, last held by
-  that claim's session. Nothing returns it to `ready` on its own; an actor moves it, or a session resumes or takes
-  it over. It closes from `in_progress`; items already returned to `ready` before this change still close from
-  `ready` as before. No migration.
-- **Unattended items are shown as such.** `work_get`, `work_tree` and the board flag them (`unattended 2h, was
-  wk-a`). `work_next` lists them in a "RESUME OR TAKE OVER" block above the ready frontier, never inside it, and
-  the brief's NEXT (and the project brief's per-run next) offers the oldest as resume or take over, with its last
-  holder and how long ago its lease lapsed. The dashboard's Working now and item page show them unattended, with
-  the last holder; `/api/v1` claims gain `unattended` and `unattendedSince`, and `expired` is also true for a claim
-  released by a revoke.
-- **Attention folds lapsed leases into one line per run.** One lapsed lease reads as before; several in a run read
-  as the count and the oldest, with `work_next(scope:"<run>")`, which lists them, and the retake of the oldest on
-  its tree. An unattended item is no longer repeated as a stale in-progress line.
+- **Back up first** (`/workman:setup` backs up the database), then start the new image. **Three migrations run on
+  start**, applied in place; all are additive and existing rows are not changed except by the stated backfill.
+  - `20261204090000_TypedEvidence` adds `verification.basis` (default `planned`), `reason` and `inherited_from`,
+    with check constraints that a substitute has a command and a reason and an inherited row a source and a reason,
+    and backfills `basis`: a row with `confirmed_by` is `confirmed`, every other `planned`.
+  - `20261204120000_RefusalTally` adds `refusal_tally (event_seq, workspace_id, count, last_at)`, a tenant table;
+    the journal stays append-only.
+  - `20261205090000_FollowUp` adds `item.follow_up_on` (date) and `item.follow_up_at` (timestamptz), both nullable
+    and stored as `due` is (a day or an instant, never both); a check that only a `blocked` item carries one; a
+    partial index; the function `item_follow_up_end(item)`, which reads it in the workspace's zone; and `project`
+    in the `wait` kind's `allowed_parent_kinds`. Its Down removes `project` from that list again and drops the
+    function, index, checks and columns.
+- **Behaviour change: a lapsed claim no longer resets the item's status.** The lease sweep, revoking a session and
+  releasing a session's name still release the claim, but an `in_progress` item stays `in_progress`. Such an item
+  is shown as *unattended* and offered as resume or take over; nothing returns it to `ready` on its own. A
+  scheduled job or script that waited for lapsed items to reappear as `ready` work must read `work_next`'s RESUME
+  OR TAKE OVER block (or the `unattended` flag in `/api/v1`) instead. Items already returned to `ready` before the
+  upgrade still close from `ready`.
+- **The API is additive.** Every new MCP parameter is optional and every `/api/v1` field is new (`unattended`,
+  `unattendedSince`, `followUp`, `followUpAt`, the evidence `basis`, the `refused` journal kind and its `count`, the
+  honesty strip's `substitute` and `inherited`); a call that worked on 3.3.x works unchanged, and a client that
+  ignores the new fields reads as before. One field widens: `expired` on a claim is also true for a claim released
+  by a revoke.
+- **`tools/list` changed.** `work_verify` gains `basis`, `reason` and `by` (every profile), `work_agenda` gains
+  `limit` and `after`, `work_search` gains `after`, and for orchestrators and controllers `work_status` gains
+  `follow_up` and its `verify:{…}` takes `basis`, `reason` and `by`. The server instructions (below) changed too. A
+  session sees both once it reconnects.
+- **The attention resource pages.** `work://attention/<scope>` takes `?limit=&after=` (default and most 200); a
+  longer list ends with the `More:` read for the rest. The capped attention block every tool appends is unchanged.
+- **Update the plugin** to get the skills that use the new calls (`/plugin` → update `workman`, or reinstall). The
+  skills still work against a 3.3.x server: every new call is marked "3.4.0 and later" beside the older route.
 
 ### Added
+
+- **Typed evidence (doc 16 §3).** Every verification carries a basis: `planned` (the item's own `verify_cmd`, run),
+  `substitute` (another command run instead, with a `reason`), `confirmed` (a person's word, as in 3.3.0) or
+  `inherited` (`by:"<ref>"`: a done item's own passed verification, run after the inheriting item was created, with a
+  `reason`). `work_verify(ref, …, basis, reason, by)` and the one-call `work_status(ref, "done", verify:{…, basis,
+  reason, by})` take the same forms; with no basis both behave exactly as before. Substitute and inherited evidence is
+  an orchestrator's or a controller's only — a worker is refused with its `work_report` route — and always needs its
+  reason. Condition 2 accepts a passed verification whose basis is allowed for the item: planned and confirmed keep
+  their 3.3.0 rules, the one-call close still refuses a planned run of another command, and an inherited row stands
+  only while its source is done with a pass of its own. `verify_cmd` is never rewritten. Each is shown as what it
+  is — `Substitute: <command> — <reason>`, `Inherited from <ref> — <reason>` — in `work_get`, the brief, `work_history`,
+  `/api/v1` and the dashboard's evidence tab; `work_audit` lists `done-substitute` and `done-inherited`; board flags
+  `substitute` / `inherited`; the honesty strip gains `substitute` and `inherited` counts; and neither is ever
+  counted as a planned pass (`/bars` `proof` false, `deviation` set).
 
 - **Waiting as state (doc 16 §7).** `work_status(ref, "blocked", reason:"<what it waits on>",
   follow_up:"<date or datetime>")` stores a chase date beside the reason, read in the workspace's zone exactly as
@@ -75,6 +81,18 @@ All notable changes to the Workman server and the `workman` plugin are recorded 
     the card, the plan row and the item page.
   - A `wait` may sit directly under a project. Every other parent-kind rule is unchanged.
 
+- **Refusals journalled (doc 16 §4).** A refused write still writes nothing of the change; after it rolls back, a
+  `work_status`, `work_verify` or `work_update` refusal that reached an item writes one minimal `refused` event in
+  its own transaction: the tool, the item, actor, role and session, and stable reason codes, one per unmet condition
+  (`criteria_unchecked`, `verification_missing`, `illegal_move`, `revision_conflict`, …) — never a copy of the
+  arguments. An identical refusal (same actor, item, tool and codes) within 10 minutes of the first is counted on it
+  instead of adding a row. A failure to journal is logged and never changes the refusal returned. `work_history`
+  prints such a row as `✗ <tool>: <codes>`, with `×N` when counted; `work_audit` adds a `refusals (N)` block, per
+  reason code and per tool, outside its findings. Not in attention, the inbox or the honesty counts, and not
+  activity: a project's or run's last activity (`lastActivityAt`, `lastEventAt`, the brief's "active … ago") leaves
+  refusals out. `/api/v1/journal` gains the `refused` kind filter and a `count` on refused events; the dashboard's
+  Activity and item Activity tab fold refusals behind a toggle.
+
 - **Identity on every naming path (doc 16 §6).**
   - `work_create` names possible duplicates: under each created item whose title is similar (`pg_trgm`, similarity
     ≥ 0.5) to an open item's in the same project, up to three lines `similar, open: work_get(refs:["<ref>"])
@@ -89,36 +107,62 @@ All notable changes to the Workman server and the `workman` plugin are recorded 
     beside a run of its name shared `acme/ga4-access` with it). A typed ambiguous path still shows its candidates.
   - Attention prints the blocker finding's target (`… against run-b/ref-guard-other-paths`) and the due-soon
     blockers, with their `work_get` call, run-qualified outside the reader's run, as its other refs already were.
+
 - **Take-over and resume are journalled.** A claim on an unattended item by another holder is `claim_taken_over`
   (payload `previous_holder`, `lapsed_at`; summary "… taken over from X by Y … (lease lapsed …)"); by the same
   holder it is `claim_resumed`. The journal's `claim` filter includes both.
-- **Typed evidence (doc 16 §3).** Every verification carries a basis: `planned` (the item's own `verify_cmd`, run),
-  `substitute` (another command run instead, with a `reason`), `confirmed` (a person's word, as in 3.3.0) or
-  `inherited` (`by:"<ref>"`: a done item's own passed verification, run after the inheriting item was created, with a
-  `reason`). `work_verify(ref, …, basis, reason, by)` and the one-call `work_status(ref, "done", verify:{…, basis,
-  reason, by})` take the same forms; with no basis both behave exactly as before. Substitute and inherited evidence is
-  an orchestrator's or a controller's only — a worker is refused with its `work_report` route — and always needs its
-  reason. Condition 2 accepts a passed verification whose basis is allowed for the item: planned and confirmed keep
-  their 3.3.0 rules, the one-call close still refuses a planned run of another command, and an inherited row stands
-  only while its source is done with a pass of its own. `verify_cmd` is never rewritten. Each is shown as what it
-  is — `Substitute: <command> — <reason>`, `Inherited from <ref> — <reason>` — in `work_get`, the brief, `work_history`,
-  `/api/v1` and the dashboard's evidence tab; `work_audit` lists `done-substitute` and `done-inherited`; board flags
-  `substitute` / `inherited`; the honesty strip gains `substitute` and `inherited` counts; and neither is ever
-  counted as a planned pass (`/bars` `proof` false, `deviation` set). Migration `20261204090000_TypedEvidence`,
-  additive: `verification.basis` (default `planned`), `reason`, `inherited_from`, their check constraints, and a
-  backfill (a row with `confirmed_by` is `confirmed`, every other `planned`).
-- **Refusals journalled (doc 16 §4).** A refused write still writes nothing of the change; after it rolls back, a
-  `work_status`, `work_verify` or `work_update` refusal that reached an item writes one minimal `refused` event in
-  its own transaction: the tool, the item, actor, role and session, and stable reason codes, one per unmet condition
-  (`criteria_unchecked`, `verification_missing`, `illegal_move`, `revision_conflict`, …) — never a copy of the
-  arguments. An identical refusal (same actor, item, tool and codes) within 10 minutes of the first is counted on it
-  instead of adding a row. A failure to journal is logged and never changes the refusal returned. `work_history`
-  prints such a row as `✗ <tool>: <codes>`, with `×N` when counted; `work_audit` adds a `refusals (N)` block, per
-  reason code and per tool, outside its findings. Not in attention, the inbox or the honesty counts, and not activity: a project's or run's
-  last activity (`lastActivityAt`, `lastEventAt`, the brief's "active … ago") leaves refusals out. `/api/v1/journal`
-  gains the `refused` kind filter and a `count` on refused events; the dashboard's Activity and item Activity tab
-  fold refusals behind a toggle. Migration `20261204120000_RefusalTally`, additive: `refusal_tally (event_seq,
-  workspace_id, count, last_at)`, a tenant table — the journal stays append-only.
+
+### Changed
+
+- **Leases, not facts: a lapsed claim keeps the status (behaviour change, doc 16 §2).** The lease sweep, revoking a
+  session and releasing a session's name still release the claim and journal `claim_expired` / `claim_revoked` /
+  `claim_session_released`, but no longer move an `in_progress` item back to `ready`: time changes leases, never
+  facts. The sweep's event summary now reads "… expired — lease released, status unchanged". Such an item is
+  *unattended* — derived, not stored: `in_progress` with no live claim, since its last lease lapsed, last held by
+  that claim's session. Nothing returns it to `ready` on its own; an actor moves it, or a session resumes or takes
+  it over. It closes from `in_progress`; items already returned to `ready` before this change still close from
+  `ready` as before. No migration.
+  - **Unattended items are shown as such.** `work_get`, `work_tree` and the board flag them (`unattended 2h, was
+    wk-a`). `work_next` lists them in a "RESUME OR TAKE OVER" block above the ready frontier, never inside it, and
+    the brief's NEXT (and the project brief's per-run next) offers the oldest as resume or take over, with its last
+    holder and how long ago its lease lapsed. The dashboard's Working now and item page show them unattended, with
+    the last holder; `/api/v1` claims gain `unattended` and `unattendedSince`, and `expired` is also true for a
+    claim released by a revoke.
+  - **Attention folds lapsed leases into one line per run.** One lapsed lease reads as before; several in a run
+    read as the count and the oldest, with `work_next(scope:"<run>")`, which lists them, and the retake of the
+    oldest on its tree. An unattended item is no longer repeated as a stale in-progress line.
+
+- **One paging contract (doc 16 §5).** Agenda sections, the attention resource, `work_threads` and `work_search`
+  page the same way: the default size is unchanged, `limit` goes up to 200 (more is clamped to 200), the total is
+  always printed, and a truncated list prints `rows 21–40 of 168` and ends with `More: <the exact call> for rows
+  41 on.` — a call that never wraps; past 100 columns its `for rows … on.` tail goes on an indented continuation.
+  A list that is not truncated prints exactly what it printed before.
+  - `work_agenda` gains `limit` (rows per list, default 20) and `after` (rows to skip in each list). A section
+    past its limit reads `OVERDUE (rows 1–20 of 24)` instead of ending in `… 4 more`, and ends with the call for
+    the next page, which pages every list alike (a list already exhausted prints `none after row 20`). A truncated
+    section spanning several runs prints its count per run under the header (`by run  run-a 12 · run-b 12`).
+  - `work_search` gains `after`. A truncated result's header adds `(rows 1–10 of 25)` after `, more hits exist`;
+    the line under `Next:` names the total, and the last line is the call for the next page. Hits that tie on rank
+    and ref are ordered by id, so pages never repeat or skip one.
+  - `work_threads`' More line names `limit:` when it is not the default.
+  - `work://attention/<scope>` takes `?limit=&after=` (default and most 200). A longer list prints
+    `--- attention (rows 1–200 of 450) under <scope> ---` and ends with
+    `More: read work://attention/<scope>?after=200 with ReadMcpResourceTool for rows 201 on.` The capped block
+    every tool appends is unchanged: its `+n more — read work://attention/<scope>` line still names the read.
+
+- **The server instructions teach the new routes** in the same 40 lines: under the loop, an unattended item is
+  resumed or taken over and a wait on the outside is `blocked` with `follow_up`; the closing block names the
+  evidence `basis` (`planned`, `substitute` with `reason`, `inherited` with `by` and `reason`, `confirmed`) and
+  never rewriting `verify_cmd`; the attention block ends with the paging contract's `More:` line. The intro, start,
+  refs, role and DO NOT lines were tightened to pay for it. See
+  [docs/05-server-instructions.md](docs/05-server-instructions.md).
+
+- **Plugin 3.3.0: the controller, orchestrate, agents and plan skills use the 3.4.0 routes**, each marked "3.4.0
+  and later" beside the older one. A controller or orchestrator closes on `substitute` or `inherited` evidence with
+  its reason instead of rewriting `verify_cmd` or forcing, and resumes or takes over an unattended unit instead of
+  relaunching it as fresh work; a plan records a single item's wait as `blocked` with `follow_up` instead of a
+  second `wait` item, and may put a `wait` directly under a project; a scheduled check pages the agenda with its
+  `More:` call.
 
 ## [3.3.0] — 2026-11-21
 

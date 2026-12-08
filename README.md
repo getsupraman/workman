@@ -301,13 +301,19 @@ work_brief → work_next → work_status(in_progress) → do the work
   It lists every unmet condition at once, with the call that fixes each. One call can carry the
   verification and the ticked criteria with the move, and a refusal writes none of them. A check only
   a person can make is marked `verify_manual` and closes on their words (`Confirmed by <person>`),
-  counted apart from verifications. The full rules are in [docs/07-guards.md](docs/07-guards.md).
+  counted apart from verifications. Evidence says what it observed: the planned command, a
+  `substitute` run with its reason, or a pass `inherited` from the done item that did the work — never
+  a rewritten plan. The full rules are in [docs/07-guards.md](docs/07-guards.md).
 - **Claims are leased.** Starting work takes a claim with a lease, so two sessions don't silently work
-  the same task. When a lease lapses, the task goes back to `ready` for someone else. A controller
-  can claim for the agent it launched, with a lease of up to eight hours that ends when the agent
-  stops.
+  the same task. A lease is about who works it now, never about what was done: when it lapses, the
+  task stays `in_progress`, shown as unattended, and `work_next` offers it to resume or take over. A
+  controller can claim for the agent it launched, with a lease of up to eight hours that ends when the
+  agent stops.
+- **Waiting is a state.** A task waiting on something outside is `blocked` with its reason and a
+  `follow_up` chase date, which the agenda and `work_next` list, overdue first.
 - **Every result ends with an `attention` block**: expired claims, assumptions past their revisit
   point, notes for the item you're about to brief (`work_note(acknowledge:)` clears one you've read).
+  A list that is cut prints its total and ends with the exact call that returns the rest.
 
 Roles come from the credential: a signed-in person is a controller, and an agent holds the role it
 was launched with. Workers report and verify; orchestrators and controllers plan, judge, close and

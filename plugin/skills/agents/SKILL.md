@@ -545,7 +545,10 @@ for_session: "<agent name>")`. The agent holds it, either session's calls renew 
 or a release of the name frees it. Pass the agent's own tree, never yours: one tree takes claims from
 one session only (`claim_one_session_per_tree`). Take it back by moving it to `review` and claiming it
 again with a plain `in_progress`. An older server refuses `lease` and `for_session`; claim with `tree:`
-alone.
+alone. On 3.4.0 and later a lease that lapses (the agent crashed, its name was released) leaves the
+unit `in_progress` and *unattended*: `work_next` offers it as RESUME OR TAKE OVER, and the same claim
+call on the same tree resumes it or takes it over for a relaunched agent. On an older server it went
+back to `ready` and looks unstarted: check its branch before launching it again.
 
 ---
 

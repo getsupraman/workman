@@ -53,7 +53,7 @@ When you group tasks into a phase, note **where they touch each other** — the 
 | Task — intent, likely files, done-criteria, verification | `kind: "task"`, `parent:` the phase ref; `intent` with the likely files; `criteria: [...]`; `verify_cmd` |
 | "B cannot start before A is done" | `work_link(from: A, to: B, type: "blocks")` |
 | A date the human named — "by", "not before", "on" | `due:` / `not_before:` (both for "on"); never a child due after its parent |
-| "B waits on something outside" (an email, a sign-off) | a `kind: "wait"` item, `due:` the chase date, that `blocks` B |
+| "B waits on something outside" (an email, a sign-off) | a `kind: "wait"` item, `due:` the chase date, that `blocks` B. On 3.4.0 and later, when only B waits on it, no second item: once B is reached, `work_status(B, "blocked", reason: "<what it waits on>", follow_up: "<chase date>")`; keep a `wait` for one event several items depend on (it may sit directly under a project) |
 | A task that is review-required per the risk dial | `risk_tags: [...]` |
 | Repo conventions, stack facts, safety rules, commands | `work_constrain`, once, scoped to the run — **never** in a task |
 

@@ -93,7 +93,10 @@ with what arrived (`work_status(…, "done", reason:)`), never with a verificati
 
 **On a scheduled check** (a loop or a cron that wakes you), start with
 `work_agenda(until: <today>, since: <the last check>)`: what is overdue, what is due, and what became
-actionable since you last looked. Act on that before `work_next`.
+actionable since you last looked. Act on that before `work_next`. On 3.4.0 and later a section longer
+than its page prints `rows 1–20 of N` and ends with a `More:` line: run that call as printed until no
+`More:` is left, so a long overdue list is read to its end (an older server ends a section in `… n more`
+with no way to the rest).
 
 **Get one approval for the queue, then run it.** Present `work_tree(scope: "<queue ref>")` — the
 eligible units, the blocked ones with what each needs, and your proposed order. Then run to completion without asking
@@ -149,6 +152,16 @@ multi-hour unit no longer fills the attention with "claim expired". Always pass 
 tree blocks your next claim there. To take the unit back, move it out of `in_progress` (to `review`,
 say) and claim it again with a plain `work_status(ref, "in_progress")`. An older server refuses
 `lease` and `for_session`: claim with `tree:` alone, as above.
+
+**An unattended unit is resumed or taken over, never relaunched as fresh work** (3.4.0 and later).
+When a lease lapses — the agent crashed, you were away longer than the lease, a session was revoked —
+the unit stays `in_progress` and shows as `unattended 2h, was wk-a`; `work_next` lists it under RESUME
+OR TAKE OVER and prints the claim to retake it. Look at its worktree and branch first: the work done
+there is the unit's state. Then resume it with the same agent, or take it over for a new one, with
+the claim call as above on the **same** tree — the journal records `claim_resumed` or
+`claim_taken_over`. Only if the work there is unusable move it back to `ready` yourself, with the
+reason. On an older server a lapsed claim returned the unit to `ready`, and it reappears in
+`work_next` as if never started: check for its branch before you launch it again.
 
 **Integration strategy, decided before the first launch:**
 
@@ -302,6 +315,18 @@ unit's check is manual — `verify_manual: true` on `work_create`/`work_update`,
 unit has no `verify_cmd`; on a real command it is refused. It reads `Confirmed by <person>` and is
 counted apart from verifications. Only you record one, with the person's own words: a worker role is
 refused, and a confirmation an agent says it heard is a claim, not a person's word.
+
+**Evidence other than the planned run says what it is** (3.4.0 and later). Never rewrite a unit's
+`verify_cmd` to match what you ran, and never `force` past it. When you verified with another command
+— the planned one cannot run here, a broader suite covers it — record it as such:
+`verify: {basis: "substitute", command: "<what you ran>", result_line, passed: true, reason: "<why
+not the planned one>"}` in the one-call close, or the same fields on `work_verify`. When another
+done item already proved it — the unit that actually did the work, or a fix landed with a sibling —
+inherit that item's pass: `verify: {basis: "inherited", by: "<its ref>", reason: "<why it covers
+this one>"}`; it stands only if that pass ran after this unit was created. Both read `Substitute: …`
+/ `Inherited from …` and are counted apart from planned passes. Only you record them: a worker role
+is refused. An older server has no `basis`: there the honest routes are the planned command or a
+person's confirmation, and anything else is a finding, not a close.
 
 When a unit closes, resolve each finding under it: done with the unit's commit, or deferred with a
 target and the reason. A minor finding does not hold the close, so nothing else will make you look.
