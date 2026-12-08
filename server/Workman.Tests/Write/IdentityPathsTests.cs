@@ -77,6 +77,49 @@ public sealed class IdentityPathsTests(PostgresFixture fixture)
         Assert.Empty(HintLines(created.Text));
     }
 
+    /// <summary>
+    /// A project of a few thousand open items, every title unlike the new one: the match reads item_title_trgm_idx
+    /// rather than computing similarity for each of them.
+    /// </summary>
+    [Fact]
+    public async Task The_similar_title_match_reads_the_title_trigram_index_in_a_large_project()
+    {
+        var world = await WriteSeed.CreateAsync(fixture);
+        var template = await WriteSeed.ChildAsync(world, world.ProjectId, "bulk-template", kind: "followup");
+
+        await using var connection = await fixture.DataSource.OpenConnectionAsync(Ct);
+        await connection.ExecuteAsync(
+            $$"""
+            DO $bulk$
+            DECLARE cols text;
+            BEGIN
+                -- the rows copy a seeded item whole, ancestors included, so its triggers have nothing left to derive
+                PERFORM set_config('session_replication_role', 'replica', true);
+                SELECT string_agg(quote_ident(column_name), ', ') INTO cols
+                FROM   information_schema.columns
+                WHERE  table_name = 'item' AND is_generated = 'NEVER'
+                  AND  column_name NOT IN ('id', 'ref', 'seq', 'title');
+                EXECUTE format(
+                    'INSERT INTO item (id, ref, seq, title, %1$s)
+                     SELECT gen_random_uuid(), ''bulk-'' || g, 100 + g, md5(g::text), %1$s
+                     FROM item, generate_series(1, 20000) g WHERE item.id = %2$L', cols, '{{template}}');
+            END $bulk$;
+            ANALYZE item;
+            """);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        await connection.ExecuteAsync("SELECT set_config('pg_trgm.similarity_threshold', '0.5', true);", transaction: transaction);
+
+        var plan = string.Join('\n', await connection.QueryAsync<string>("EXPLAIN " + WorkWriter.SimilarOpenSql,
+            new
+            {
+                id = Guid.NewGuid(), workspace = world.WorkspaceId, project = world.ProjectId, ancestors = new[] { world.ProjectId },
+                title = "Grant GA4 read access", threshold = 0.5f, limit = 3,
+            },
+            transaction));
+
+        Assert.True(plan.Contains("item_title_trgm_idx", StringComparison.Ordinal), plan);
+    }
+
     /// <summary>The live case: the similar item's bare ref names two items, so the hint prints the form that names one.</summary>
     [Fact]
     public async Task A_batch_gets_one_hint_per_matching_item_within_100_columns_each_ref_resolving_to_one_item()

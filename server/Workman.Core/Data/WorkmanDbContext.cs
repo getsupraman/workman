@@ -386,6 +386,8 @@ public class WorkmanDbContext(DbContextOptions<WorkmanDbContext> options) : DbCo
         e.HasIndex(x => x.Search).HasDatabaseName("item_search_idx").HasMethod("gin");
         e.HasIndex(x => x.Ref).HasDatabaseName("item_ref_trgm_idx")
             .HasMethod("gin").HasOperators("gin_trgm_ops");
+        e.HasIndex(x => x.Title).HasDatabaseName("item_title_trgm_idx")
+            .HasMethod("gin").HasOperators("gin_trgm_ops");
         e.HasIndex(x => x.RiskTags).HasDatabaseName("item_risk_idx").HasMethod("gin");
 
         e.ToTable(t =>

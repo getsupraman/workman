@@ -1464,6 +1464,12 @@ namespace Workman.Core.Migrations
 
                     NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("Search"), "gin");
 
+                    b.HasIndex("Title")
+                        .HasDatabaseName("item_title_trgm_idx");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("Title"), "gin");
+                    NpgsqlIndexBuilderExtensions.HasOperators(b.HasIndex("Title"), new[] { "gin_trgm_ops" });
+
                     b.HasIndex("ParentId", "Seq")
                         .HasDatabaseName("item_parent_seq_idx");
 

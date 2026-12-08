@@ -15,7 +15,7 @@ call for the rest, every naming path keeps one ref one item, and waiting is a st
 
 ### Upgrade
 
-- **Back up first** (`/workman:setup` backs up the database), then start the new image. **Three migrations run on
+- **Back up first** (`/workman:setup` backs up the database), then start the new image. **Four migrations run on
   start**, applied in place; all are additive and existing rows are not changed except by the stated backfill.
   - `20261204090000_TypedEvidence` adds `verification.basis` (default `planned`), `reason` and `inherited_from`,
     with check constraints that a substitute has a command and a reason and an inherited row a source and a reason,
@@ -27,6 +27,8 @@ call for the rest, every naming path keeps one ref one item, and waiting is a st
     partial index; the function `item_follow_up_end(item)`, which reads it in the workspace's zone; and `project`
     in the `wait` kind's `allowed_parent_kinds`. Its Down removes `project` from that list again and drops the
     function, index, checks and columns.
+  - `20261208090000_TitleTrigram` adds the trigram GIN index `item_title_trgm_idx` on `item.title`, which the
+    similar-title hint of `work_create` reads. Building it reads every item once; its Down drops it.
 - **Behaviour change: a lapsed claim no longer resets the item's status.** The lease sweep, revoking a session and
   releasing a session's name still release the claim, but an `in_progress` item stays `in_progress`. Such an item
   is shown as *unattended* and offered as resume or take over; nothing returns it to `ready` on its own. A
@@ -97,7 +99,8 @@ call for the rest, every naming path keeps one ref one item, and waiting is a st
   - `work_create` names possible duplicates: under each created item whose title is similar (`pg_trgm`, similarity
     ≥ 0.5) to an open item's in the same project, up to three lines `similar, open: work_get(refs:["<ref>"])
     <title>`, most similar first, within 100 columns. A hint, never a refusal and never a parameter; with nothing
-    similar, for a project, or against the item's own ancestors the result is unchanged. No new index.
+    similar, for a project, or against the item's own ancestors the result is unchanged. The match reads the new
+    `item_title_trgm_idx`, so a large project does not compute a similarity for each of its items.
   - `work_import` and `work_move` refuse a ref whose qualified path would name two items, as `work_create` has
     since 3.3.0: an import row names the other item and a free ref (`with that row's ref:"ga4-access-2"`); a move
     to a new parent checks the item and everything under it, moves nothing, and names both items. A collision the
@@ -107,6 +110,8 @@ call for the rest, every naming path keeps one ref one item, and waiting is a st
     beside a run of its name shared `acme/ga4-access` with it). A typed ambiguous path still shows its candidates.
   - Attention prints the blocker finding's target (`… against run-b/ref-guard-other-paths`) and the due-soon
     blockers, with their `work_get` call, run-qualified outside the reader's run, as its other refs already were.
+    The dashboard inbox's blocker line names its target by the same ref as the row's target (`… against
+    run-a/1.1: …`), no longer by a bare ref another run may share.
 
 - **Take-over and resume are journalled.** A claim on an unattended item by another holder is `claim_taken_over`
   (payload `previous_holder`, `lapsed_at`; summary "… taken over from X by Y … (lease lapsed …)"); by the same

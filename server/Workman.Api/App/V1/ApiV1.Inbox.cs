@@ -110,9 +110,8 @@ public static partial class ApiV1
 
         foreach (var blocker in Every(await board.BlockerFindingsAsync(scopes, cancellationToken)))
         {
-            var against = blocker.TargetRef is { Length: > 0 } target ? $" against {target}" : string.Empty;
             waiting.Add(new Waiting(
-                "blocker_finding", blocker.FindingId, $"BLOCKER finding open{against}: {blocker.FindingTitle}",
+                "blocker_finding", blocker.FindingId, BlockerWhat(null, blocker.FindingTitle),
                 DateTimeOffset.MinValue, q => $"work_status(ref:\"{q}\", to:\"done\")"));
         }
 
@@ -233,7 +232,9 @@ public static partial class ApiV1
                 var chase = w.Kind == "blocked" ? dates.GetValueOrDefault(w.ItemId) : null;
                 var what = chase?.FollowUp is { } followUp
                     ? $"blocked, waiting — chase {followUp}" + (chase.FollowUpEnd <= now ? ", overdue" : string.Empty)
-                    : w.What;
+                    : target is not null
+                        ? BlockerWhat(target.QualifiedRef, item.Title)
+                        : w.What;
 
                 var detail = w.Kind switch
                 {
@@ -289,6 +290,12 @@ public static partial class ApiV1
     /// <summary>When an assumption fell due: the revisit item's close, or its revisit_at — the later one that happened.</summary>
     private static DateTimeOffset? DueSince(AssumptionRow assumption)
         => new[] { assumption.RevisitClosedAt, assumption.RevisitAt }.Max();
+
+    /// <summary>A blocker finding's line; its target by the book's ref (doc 10 rule 2), which resolves to it alone.</summary>
+    private static string BlockerWhat(string? targetRef, string findingTitle)
+        => targetRef is { Length: > 0 }
+            ? $"BLOCKER finding open against {targetRef}: {findingTitle}"
+            : $"BLOCKER finding open: {findingTitle}";
 
     private static string? Against(string? source, string? targetTitle)
         => (source is { Length: > 0 }, targetTitle is { Length: > 0 }) switch

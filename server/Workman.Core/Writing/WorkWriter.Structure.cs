@@ -1407,6 +1407,34 @@ public sealed partial class WorkWriter
     internal sealed record Similar(Guid Id, string Ref, string Title);
 
     /// <summary>
+    /// The open items of one project whose title is similar to <c>@title</c>, most similar first. The title and the project
+    /// are values, not a join, so the planner can read <c>item_title_trgm_idx</c> through pg_trgm's <c>%</c>, which compares
+    /// against <c>pg_trgm.similarity_threshold</c>; <see cref="SimilarOpenAsync"/> sets it for its transaction only.
+    /// </summary>
+    public const string SimilarOpenSql =
+        """
+        SELECT o.id AS "Id", o.ref AS "Ref", o.title AS "Title"
+        FROM   item o
+        WHERE  o.workspace_id = @workspace
+          AND  o.ancestors @> ARRAY[@project]
+          AND  o.id <> @id
+          AND  o.id <> ALL(@ancestors)
+          AND  o.status NOT IN ('done','cancelled','superseded')
+          AND  o.title % @title
+          AND  similarity(o.title, @title) >= @threshold
+        ORDER  BY similarity(o.title, @title) DESC, o.seq, o.id
+        LIMIT  @limit;
+        """;
+
+    private sealed class SimilarTo
+    {
+        public string Title { get; init; } = "";
+        public Guid WorkspaceId { get; init; }
+        public Guid[] Ancestors { get; init; } = [];
+        public Guid? Project { get; init; }
+    }
+
+    /// <summary>
     /// Up to <see cref="SimilarShown"/> open items in the new item's project whose title is similar to its own, most
     /// similar first; none for an item under no project. Its own ancestors are left out: a task titled like its run is
     /// the run's work, not a second copy of it.
@@ -1417,28 +1445,41 @@ public sealed partial class WorkWriter
         Guid itemId,
         CancellationToken cancellationToken)
     {
-        const string sql =
+        const string item =
             """
-            SELECT o.id AS "Id", o.ref AS "Ref", o.title AS "Title"
+            SELECT n.title AS "Title", n.workspace_id AS "WorkspaceId", n.ancestors AS "Ancestors",
+                   (SELECT a.id FROM item a
+                    WHERE  a.kind = 'project' AND a.id = ANY(n.ancestors)
+                    ORDER  BY array_position(n.ancestors, a.id) DESC
+                    LIMIT  1) AS "Project"
             FROM   item n
-            JOIN   LATERAL (
-                       SELECT a.id FROM item a
-                       WHERE  a.kind = 'project' AND a.id = ANY(n.ancestors)
-                       ORDER  BY array_position(n.ancestors, a.id) DESC
-                       LIMIT  1) pj ON true
-            JOIN   item o ON o.workspace_id = n.workspace_id AND o.ancestors @> ARRAY[pj.id]
             WHERE  n.id = @id
-              AND  o.id <> n.id
-              AND  o.id <> ALL(n.ancestors)
-              AND  o.status NOT IN ('done','cancelled','superseded')
-              AND  similarity(o.title, n.title) >= @threshold
-            ORDER  BY similarity(o.title, n.title) DESC, o.seq, o.id
-            LIMIT  @limit;
+              AND  set_config('pg_trgm.similarity_threshold', @threshold, true) IS NOT NULL;
             """;
 
+        var to = await connection.QuerySingleAsync<SimilarTo>(new CommandDefinition(
+            item,
+            new { id = itemId, threshold = SimilarTitleThreshold.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+            transaction,
+            cancellationToken: cancellationToken));
+
+        if (to.Project is not { } project)
+        {
+            return [];
+        }
+
         return (await connection.QueryAsync<Similar>(new CommandDefinition(
-            sql,
-            new { id = itemId, threshold = SimilarTitleThreshold, limit = SimilarShown },
+            SimilarOpenSql,
+            new
+            {
+                id = itemId,
+                workspace = to.WorkspaceId,
+                project,
+                ancestors = to.Ancestors,
+                title = to.Title,
+                threshold = SimilarTitleThreshold,
+                limit = SimilarShown,
+            },
             transaction,
             cancellationToken: cancellationToken))).AsList();
     }

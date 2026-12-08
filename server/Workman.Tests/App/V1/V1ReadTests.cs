@@ -315,6 +315,16 @@ public sealed class V1ReadTests(PostgresFixture fixture)
         var stale = await WriteSeed.ChildAsync(world, world.PhaseId, "1.9", status: ItemStatus.InProgress);
         await WriteSeed.ExpireClaimAsync(world, world.TaskId);
 
+        // A second run with a "1.1" of its own: the blocker's target must be named by a ref that resolves to it alone.
+        var otherTask = await WriteSeed.SecondRunAsync(world);
+        Guid otherRun;
+        await using (var db = fixture.NewContext())
+        {
+            otherRun = (await db.Items.FindAsync([otherTask], Ct))!.ParentId!.Value;
+        }
+
+        await WriteSeed.ChildAsync(world, otherRun, "1.1");
+
         string taskTitle;
         await using (var db = fixture.NewContext())
         {
@@ -392,6 +402,8 @@ public sealed class V1ReadTests(PostgresFixture fixture)
         var finding = Row("blocker_finding", v1.Blocker);
         Facts(finding, "controller", $"review · against: {taskTitle}", null, null, 1);
         Assert.Equal(world.TaskId, finding.GetProperty("target").GetProperty("id").GetGuid());
+        Assert.Equal("run-a/1.1", finding.GetProperty("target").GetProperty("qualifiedRef").GetString());
+        Assert.StartsWith("BLOCKER finding open against run-a/1.1: ", Text(finding, "what"), StringComparison.Ordinal);
 
         Facts(Row("assumption_due", world.RunId), "controller", "the export endpoint is reachable (+1 more)", null, null, 2);
         Facts(Row("unconsumed_note", world.TaskId), "controller", "address by id", null, null, 2);
