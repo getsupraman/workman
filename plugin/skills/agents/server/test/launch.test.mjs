@@ -237,7 +237,7 @@ test('an untrusted folder is refused with the exact trust key and the way to acc
         assert.ok(!key.includes('\\') && !key.endsWith('/'), key)
         assert.ok(text.includes(`projects["${key}"].hasTrustDialogAccepted`), text)
         assert.ok(text.includes(`cd "${key}"`), text)
-        assert.match(text, /Yes, I trust this folder[\s\S]*Enter alone picks "No, exit"/)
+        assert.match(text, /Yes, I trust this folder/)
         assert.doesNotMatch(text, /could not read the background id/)
         assert.match(text, /revoked/)
         assert.ok(ws.requests.some((q) => q.method === 'DELETE' && q.url === '/api/agent-sessions/ws-42'))

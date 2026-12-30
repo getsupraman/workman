@@ -7,6 +7,14 @@ All notable changes to the Workman server and the `workman` plugin are recorded 
 
 ## [Unreleased]
 
+## [plugin 3.3.2] — 2026-12-30
+
+### Changed
+
+- **`agent_launch`'s trust refusal no longer calls the dialog's default a cause.** It dropped the note that Enter alone
+  picks *No, exit*, which is claude's normal prompt; the cause it names stays the path spelling: accepting from a path
+  typed in another case stores another key, which `claude --bg` never reads (anthropics/claude-code#97273).
+
 ## [3.4.1] — 2026-12-30
 
 Server 3.4.1 and plugin 3.3.1. No migration; no upgrade step beyond starting the new image and updating the plugin.
@@ -23,7 +31,7 @@ Server 3.4.1 and plugin 3.3.1. No migration; no upgrade step beyond starting the
 - **`agent_launch` names the fix when claude does not trust the folder.** `claude --bg` in an untrusted folder exits
   with *Workspace not trusted*, and the refusal read "could not read the background id". It now names the exact
   `~/.claude.json` key claude reads (the main checkout, forward slashes, on-disk case), says to run `claude` there and
-  choose *Yes* (Enter alone picks *No, exit*), and warns that accepting from a path typed in another case does not
+  choose *Yes*, and warns that accepting from a path typed in another case does not
   count. The minted token is still revoked.
 
 ## [3.4.0] — 2026-12-08

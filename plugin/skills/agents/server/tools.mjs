@@ -31,7 +31,7 @@ export const INSTRUCTIONS = `Launch, list and stop nested Claude Code background
 
 /**
  * The refusal for a folder claude has not been trusted in. Accepting the prompt in another
- * spelling of the path stores another key, which --bg never reads; Enter alone picks "No, exit".
+ * spelling of the path stores another key, which --bg never reads (anthropics/claude-code#97273).
  * @param {string} repoRoot
  */
 function untrusted(repoRoot) {
@@ -39,7 +39,7 @@ function untrusted(repoRoot) {
     return [
         `claude --bg refused to start: Claude Code does not trust the folder ${key}.`,
         `It reads ~/.claude.json projects["${key}"].hasTrustDialogAccepted - that exact string: the main checkout, forward slashes, on-disk case.`,
-        `Ask the human to open a terminal, cd "${key}" (spelled exactly so), run claude, choose "Yes, I trust this folder" (Enter alone picks "No, exit"), exit, then call agent_launch again.`,
+        `Ask the human to open a terminal, cd "${key}" (spelled exactly so), run claude, choose "Yes, I trust this folder", exit, then call agent_launch again.`,
         'Accepting it from a path typed in another case stores another key and does not count.',
     ].join(' ')
 }
