@@ -7,6 +7,25 @@ All notable changes to the Workman server and the `workman` plugin are recorded 
 
 ## [Unreleased]
 
+## [3.4.1] — 2026-12-30
+
+Server 3.4.1 and plugin 3.3.1. No migration; no upgrade step beyond starting the new image and updating the plugin.
+
+### Fixed
+
+- **Protected resource metadata names the issuer exactly as discovery does.** `authorization_servers` in
+  `/.well-known/oauth-protected-resource/mcp` and `/api` was `<origin>`, while the discovery document's `issuer` is
+  `<origin>/`. RFC 9728 lists issuer identifiers there, and RFC 8414 §3.3 lets a client use discovery only when its
+  `issuer` is identical to the identifier it started from, compared as a plain string. Clients on the MCP TypeScript
+  SDK 2.x therefore stopped before sign-in with *Issuer mismatch*. Both now come from one definition,
+  `OAuthServer.Issuer(origin)`, the base URI OpenIddict issues as. The `issuer` itself is unchanged, so every token
+  issued before keeps validating and no session has to sign in again.
+- **`agent_launch` names the fix when claude does not trust the folder.** `claude --bg` in an untrusted folder exits
+  with *Workspace not trusted*, and the refusal read "could not read the background id". It now names the exact
+  `~/.claude.json` key claude reads (the main checkout, forward slashes, on-disk case), says to run `claude` there and
+  choose *Yes* (Enter alone picks *No, exit*), and warns that accepting from a path typed in another case does not
+  count. The minted token is still revoked.
+
 ## [3.4.0] — 2026-12-08
 
 Server 3.4.0 and plugin 3.3.0. The store says what happened ([doc 16](docs/16-observations.md)): a lapsed lease

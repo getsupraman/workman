@@ -46,10 +46,12 @@ public sealed class OAuthTests(PostgresFixture fixture)
 
         var resource = await GetJsonAsync(anonymous, metadataUrl);
         Assert.Equal($"{server.BaseAddress}/mcp", resource.GetProperty("resource").GetString());
-        Assert.Equal(server.BaseAddress, Assert.Single(Strings(resource, "authorization_servers")));
+        var authorizationServer = Assert.Single(Strings(resource, "authorization_servers"));
+        Assert.Equal($"{server.BaseAddress}/", authorizationServer);
 
         var discovery = await GetJsonAsync(anonymous, "/.well-known/oauth-authorization-server");
-        Assert.Equal($"{server.BaseAddress}/", discovery.GetProperty("issuer").GetString());
+        // RFC 8414 §3.3: the issuer is identical to the identifier the resource metadata named.
+        Assert.Equal(authorizationServer, discovery.GetProperty("issuer").GetString());
         Assert.Equal($"{server.BaseAddress}/connect/register", discovery.GetProperty("registration_endpoint").GetString());
         Assert.Equal(["S256"], Strings(discovery, "code_challenge_methods_supported"));
         Assert.Contains("none", Strings(discovery, "token_endpoint_auth_methods_supported"));

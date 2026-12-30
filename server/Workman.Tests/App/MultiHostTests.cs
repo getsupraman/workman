@@ -68,7 +68,7 @@ public sealed class MultiHostTests(PostgresFixture fixture)
 
             var resource = await JsonAsync(anonymous, "/.well-known/oauth-protected-resource/mcp");
             Assert.Equal($"{origin}/mcp", resource.GetProperty("resource").GetString());
-            Assert.Equal(origin, resource.GetProperty("authorization_servers")[0].GetString());
+            Assert.Equal(discovery.GetProperty("issuer").GetString(), resource.GetProperty("authorization_servers")[0].GetString());
         }
 
         var atA = await SignInAsync(server, A);

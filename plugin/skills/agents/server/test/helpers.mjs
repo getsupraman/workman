@@ -80,7 +80,7 @@ export async function fakeWorkman(opts = {}) {
                 res.end(v === undefined ? '' : JSON.stringify(v))
             }
             // The sign-in behind the seeded grant; not recorded in requests.
-            if (req.url === '/.well-known/oauth-protected-resource/api') return json(200, { resource: `${url}/api`, authorization_servers: [url] })
+            if (req.url === '/.well-known/oauth-protected-resource/api') return json(200, { resource: `${url}/api`, authorization_servers: [`${url}/`] })
             if (req.url === '/.well-known/oauth-authorization-server') return json(200, { authorization_endpoint: `${url}/connect/authorize`, token_endpoint: `${url}/connect/token` })
             if (req.method === 'POST' && req.url === '/connect/token') {
                 return json(String(body).includes(`refresh_token=${SEEDED_REFRESH}`) ? 200 : 400, { access_token: CONTROLLER_TOKEN, token_type: 'Bearer', expires_in: 3600 })

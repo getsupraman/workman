@@ -223,7 +223,7 @@ replaces or revokes it.
    `<origin>/api` is `401` on `/mcp`. Authorize refuses a request naming both resources
    (`invalid_target`); ask for one. Its metadata is
    `GET /.well-known/oauth-protected-resource/api` → `{resource: "<origin>/api",
-   authorization_servers: ["<origin>"], scopes_supported: ["workman.read", "workman.sessions",
+   authorization_servers: ["<origin>/"], scopes_supported: ["workman.read", "workman.sessions",
    "offline_access"]}`, and an unauthenticated request to `/api/v1/*`, `/api/stream` or
    `/api/agent-sessions` is the usual `401` with an empty body plus
    `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api"`

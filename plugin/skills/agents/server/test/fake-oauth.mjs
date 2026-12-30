@@ -69,7 +69,7 @@ export async function fakeOAuthWorkman(opts = {}) {
             const bearer = (req.headers.authorization ?? '').replace(/^Bearer /, '')
             const route = `${req.method} ${u.pathname}`
 
-            if (route === 'GET /.well-known/oauth-protected-resource/api') return json(200, { resource: `${origin}/api`, authorization_servers: [origin] })
+            if (route === 'GET /.well-known/oauth-protected-resource/api') return json(200, { resource: `${origin}/api`, authorization_servers: [`${origin}/`] })
             if (route === 'GET /.well-known/oauth-authorization-server') {
                 return json(200, {
                     issuer: `${origin}/`,

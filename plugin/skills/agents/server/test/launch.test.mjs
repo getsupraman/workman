@@ -6,7 +6,7 @@ import path from 'node:path'
 import { startServer, makeRepo, fakeWorkman, CONTROLLER, CONTROLLER_TOKEN, MINTED_TOKEN, tmp, agentsDir } from './helpers.mjs'
 import { FIX_TOOLS, READONLY_TOOLS } from '../header.mjs'
 import { WORKMAN_TOOLS } from '../launch-args.mjs'
-import { normaliseRoot } from '../repo.mjs'
+import { normaliseRoot, trustKey } from '../repo.mjs'
 
 /** @param {ReturnType<typeof startServer>} s */
 function bgArgv(s) {
@@ -216,6 +216,31 @@ test('a failed claude --bg revokes the minted token and deletes its config', asy
         assert.match(r.content[0].text, /could not read the background id[\s\S]*fake launch failure[\s\S]*revoked/)
         assert.ok(ws.requests.some((q) => q.method === 'DELETE' && q.url === '/api/agent-sessions/ws-42'))
         assert.ok(!fs.existsSync(path.join(agentsDir(s), 'mcp-unit-5.json')))
+    } finally {
+        await s.close()
+        await ws.close()
+    }
+})
+
+test('an untrusted folder is refused with the exact trust key and the way to accept it', async () => {
+    const repo = makeRepo()
+    const ws = await fakeWorkman()
+    const s = startServer({ FAKE_CLAUDE_BG_UNTRUSTED: '1' })
+    try {
+        const r = await s.call('agent_launch', {
+            name: 'unit-6', brief: 'task.md', repo_root: repo.root, controller: CONTROLLER,
+            workman: {},
+        })
+        assert.equal(r.isError, true)
+        const text = r.content[0].text
+        const key = trustKey(repo.root)
+        assert.ok(!key.includes('\\') && !key.endsWith('/'), key)
+        assert.ok(text.includes(`projects["${key}"].hasTrustDialogAccepted`), text)
+        assert.ok(text.includes(`cd "${key}"`), text)
+        assert.match(text, /Yes, I trust this folder[\s\S]*Enter alone picks "No, exit"/)
+        assert.doesNotMatch(text, /could not read the background id/)
+        assert.match(text, /revoked/)
+        assert.ok(ws.requests.some((q) => q.method === 'DELETE' && q.url === '/api/agent-sessions/ws-42'))
     } finally {
         await s.close()
         await ws.close()

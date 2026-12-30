@@ -21,6 +21,10 @@ if (args[0] === 'stop' || args[0] === 'rm') {
     process.exit(0)
 }
 if (args.includes('--bg')) {
+    if (process.env.FAKE_CLAUDE_BG_UNTRUSTED) {
+        process.stderr.write(`Workspace not trusted. Run \`claude\` in ${process.cwd()} once and accept the trust prompt, then retry.`+'\n')
+        process.exit(1)
+    }
     if (process.env.FAKE_CLAUDE_BG_FAIL) {
         process.stderr.write('error: fake launch failure\n')
         process.exit(1)

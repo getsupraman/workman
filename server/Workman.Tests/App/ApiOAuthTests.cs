@@ -154,7 +154,7 @@ public sealed class ApiOAuthTests(PostgresFixture fixture)
 
         var resource = await AppServer.ReadJsonAsync(anonymous, "/.well-known/oauth-protected-resource/api", Ct);
         Assert.Equal(Api(server), resource.GetProperty("resource").GetString());
-        Assert.Equal([server.BaseAddress], Strings(resource, "authorization_servers"));
+        Assert.Equal([$"{server.BaseAddress}/"], Strings(resource, "authorization_servers"));
         Assert.Equal(["workman.read", "workman.sessions", "offline_access"], Strings(resource, "scopes_supported"));
 
         var mcp = await AppServer.ReadJsonAsync(anonymous, "/.well-known/oauth-protected-resource/mcp", Ct);

@@ -72,6 +72,13 @@ public static class OAuthServer
     /// <summary>The log category of <see cref="LogRefreshTokenReuse"/>.</summary>
     public const string ReuseLogCategory = "Workman.Auth.OAuth.RefreshReuse";
 
+    /// <summary>
+    /// The issuer identifier of an origin: the base URI OpenIddict issues as, whose host root a <see cref="Uri"/>
+    /// always ends with <c>/</c>. Protected resource metadata names the same string, because RFC 9728 lists issuer
+    /// identifiers and RFC 8414 §3.3 lets a client use the discovery document only when its <c>issuer</c> is identical.
+    /// </summary>
+    public static string Issuer(string origin) => new Uri(origin + "/", UriKind.Absolute).AbsoluteUri;
+
     public static string Resource(string origin) => origin + McpPath;
 
     public static string ApiResource(string origin) => origin + ApiPath;
@@ -185,7 +192,7 @@ public static class OAuthServer
                 context.ResourceMetadata = new ProtectedResourceMetadata
                 {
                     Resource = api ? ApiResource(origin) : Resource(origin),
-                    AuthorizationServers = [origin],
+                    AuthorizationServers = [Issuer(origin)],
                     ScopesSupported = api ? [ReadScope, SessionsScope, Scopes.OfflineAccess] : [McpScope, Scopes.OfflineAccess],
                     BearerMethodsSupported = ["header"],
                 };
@@ -244,7 +251,7 @@ public static class OAuthServer
                               ?? throw new InvalidOperationException("No HTTP request on the OpenIddict transaction.");
 
                 var origin = Origin(request.HttpContext);
-                context.BaseUri = new Uri(origin + "/", UriKind.Absolute);
+                context.BaseUri = new Uri(Issuer(origin), UriKind.Absolute);
                 context.RequestUri = new Uri(origin + request.Path + request.QueryString, UriKind.Absolute);
                 return default;
             })

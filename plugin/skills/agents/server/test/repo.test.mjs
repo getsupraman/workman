@@ -6,7 +6,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { startServer, makeRepo, fakeWorkman, CONTROLLER, tmp } from './helpers.mjs'
-import { normaliseRemote, normaliseRoot, repoKeys } from '../repo.mjs'
+import { normaliseRemote, normaliseRoot, repoKeys, trustKey } from '../repo.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const TABLE = path.join(here, '..', '..', '..', '..', '..', 'docs', 'repo-keys.json')
@@ -67,5 +67,19 @@ test('agent_launch from a worktree mints with the remote and the main root', asy
     } finally {
         await s.close()
         await ws.close()
+    }
+})
+
+test('the trust key is the main checkout in its on-disk case, forward slashes, no trailing slash', () => {
+    const repo = repoWithOrigin()
+    const worktree = path.join(tmp('wt'), 'unit')
+    git(repo.root, 'worktree', 'add', '-q', '-b', 'unit', worktree)
+    const key = trustKey(repo.root)
+    assert.equal(trustKey(worktree), key)
+    assert.ok(!key.includes('\\') && !key.endsWith('/'), key)
+    assert.equal(path.resolve(key), path.resolve(repo.root))
+    if (process.platform === 'win32') {
+        assert.match(key, /^[A-Z]:\//)
+        assert.equal(trustKey(repo.root.toUpperCase()), key, 'a path typed in another case maps to the on-disk spelling')
     }
 })

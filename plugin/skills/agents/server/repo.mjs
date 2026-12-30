@@ -4,6 +4,7 @@
 // docs/repo-keys.json. The server normalises too, so this only has to compute the keys.
 // @ts-check
 
+import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 
@@ -59,4 +60,29 @@ export function repoKeys(repoRoot) {
     const root = common ? normaliseRoot(path.dirname(common)) : null
     if (root) keys.root = root
     return keys
+}
+
+/**
+ * The key claude's folder-trust check reads for `repoRoot`: `~/.claude.json` `projects[key]`.
+ * It is the main checkout (the parent of the common git dir, so a worktree yields its main
+ * checkout) with forward slashes, an upper-case drive letter, each segment in its on-disk case and
+ * no trailing slash. Links and subst drives are kept as written: only the case is corrected.
+ * @param {string} repoRoot
+ * @returns {string}
+ */
+export function trustKey(repoRoot) {
+    const common = git(repoRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+    const main = path.resolve(common ? path.dirname(common) : repoRoot)
+    const { root } = path.parse(main)
+    let onDisk = root
+    for (const segment of path.relative(root, main).split(path.sep).filter(Boolean)) {
+        let names = []
+        try {
+            names = fs.readdirSync(onDisk)
+        } catch {
+            // unreadable: keep the segment as given
+        }
+        onDisk = path.join(onDisk, names.find((n) => n === segment) ?? names.find((n) => n.toLowerCase() === segment.toLowerCase()) ?? segment)
+    }
+    return onDisk.replace(/\\/g, '/').replace(/^([a-z]):/, (_, d) => `${d.toUpperCase()}:`).replace(/(?<=.)\/+$/, '')
 }

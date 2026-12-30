@@ -208,7 +208,7 @@ tables, not from the client's account of itself.
 
 | Question | Observed |
 |---|---|
-| Discovery | The 401 from `/mcp` with `resource_metadata=` was enough. Neither the trailing slash on the discovery issuer nor its absence on PRM `authorization_servers` bothered the client. |
+| Discovery | The 401 from `/mcp` with `resource_metadata=` was enough. Neither the trailing slash on the discovery issuer nor its absence on PRM `authorization_servers` bothered the client. Clients on the MCP TypeScript SDK 2.x do refuse that difference (RFC 8414 §3.3); since 3.4.1 both name the same issuer, `<origin>/`. |
 | Registration or client-ID metadata? | **Client-ID metadata document.** The client row's `client_id` is `https://claude.ai/oauth/claude-code-client-metadata`, display name *Claude Code*, public, no secret. `/connect/register` was not used. |
 | Redirect URIs it declares | `http://localhost/callback`, `http://127.0.0.1/callback`, `http://localhost:41290/callback` |
 | Scopes requested | `mcp offline_access`, stored as a permanent authorization, so the next sign-in skips consent. |

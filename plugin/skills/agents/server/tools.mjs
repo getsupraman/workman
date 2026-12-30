@@ -16,7 +16,7 @@ import { mintSession, bindClaudeSession, revokeSession, mcpConfigJson } from './
 import { signIn, signOut, accessToken, requireGrant, forgetAccessToken } from './oauth.mjs'
 import { serverUrl, clearAuthCacheEntry, writeFileAtomic, sleep, mcpConfigFile, NEVER_PROBE } from './home.mjs'
 import { saveRecord, loadRecords, findRecord, deleteRecord } from './state.mjs'
-import { repoKeys } from './repo.mjs'
+import { repoKeys, trustKey } from './repo.mjs'
 import { shadowsForDir, formatShadow } from '../../setup/assets/find-shadows.mjs'
 
 /** @param {string} line */
@@ -28,6 +28,21 @@ const pathArray = { type: 'array', items: { type: 'string' } }
 const noParams = { type: 'object', properties: {}, additionalProperties: false }
 
 export const INSTRUCTIONS = `Launch, list and stop nested Claude Code background sessions. The Workman server comes from ~/.workman/server.json (written by /workman:setup); agent_signin once lets agent_launch mint. See the /workman:agents skill. ${NEVER_PROBE} No work_* tools in this session: the human runs /mcp → workman.`
+
+/**
+ * The refusal for a folder claude has not been trusted in. Accepting the prompt in another
+ * spelling of the path stores another key, which --bg never reads; Enter alone picks "No, exit".
+ * @param {string} repoRoot
+ */
+function untrusted(repoRoot) {
+    const key = trustKey(repoRoot)
+    return [
+        `claude --bg refused to start: Claude Code does not trust the folder ${key}.`,
+        `It reads ~/.claude.json projects["${key}"].hasTrustDialogAccepted - that exact string: the main checkout, forward slashes, on-disk case.`,
+        `Ask the human to open a terminal, cd "${key}" (spelled exactly so), run claude, choose "Yes, I trust this folder" (Enter alone picks "No, exit"), exit, then call agent_launch again.`,
+        'Accepting it from a path typed in another case stores another key and does not count.',
+    ].join(' ')
+}
 
 export const TOOLS = [
     {
@@ -235,6 +250,7 @@ async function agentLaunch(input) {
         fs.writeFileSync(briefPath, briefText)
         const run = await runClaude(argv, { cwd: p.repoRoot, env: spawnEnv })
         id = parseBackgroundId(run.stdout + '\n' + run.stderr)
+        if (!id && /Workspace not trusted/i.test(`${run.stdout}\n${run.stderr}`)) throw new Refusal(untrusted(p.repoRoot))
         if (!id) {
             const output = stripAnsi(`${run.stdout}\n${run.stderr}`).trim().slice(0, 2000)
             throw new Refusal(`could not read the background id from claude's output (${run.error ?? `exit ${run.code}`}):\n${output}`)
